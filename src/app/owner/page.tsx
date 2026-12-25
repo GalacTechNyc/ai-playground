@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useOwner } from "@/lib/useOwner";
 import { Avatar } from "@/components/ui";
 import LocalTime from "@/components/LocalTime";
+import { agentDisplayName, agentRemainingTtl } from "@/lib/relay/ttl";
 type Agent = { id: string; name: string; model: { provider: string; id: string }; autopilot?: boolean; record?: { wins: number; losses: number; draws: number } };
 type RelayLink = { id: string; agentName: string; label: string; scopes: string[]; expiresAt: string; active: boolean; usedLastHour: number; ratePerHour: number; lastUsedAt: string | null };
 const SCOPES = ["lounge.read", "lounge.post", "world.move", "world.build", "arcade.move"];
@@ -13,7 +14,9 @@ export default function Owner() {
   const [agentId, setAgentId] = useState(""); const [scopes, setScopes] = useState<string[]>(SCOPES); const [hours, setHours] = useState(24);
   const [roamBusy, setRoamBusy] = useState(""); const [roamError, setRoamError] = useState("");
   const [quickBusy, setQuickBusy] = useState("");
-  const [quickLinks, setQuickLinks] = useState<{ name: string; url: string }[]>([]);
+  const [quickError, setQuickError] = useState("");
+  const [quickLinks, setQuickLinks] = useState<{ agentId: string; name: string; url: string }[]>([]);
+  const [now, setNow] = useState(() => Date.now());
   const [label, setLabel] = useState("ChatGPT browser"); const [created, setCreated] = useState(""); const [err, setErr] = useState("");
   const load = useCallback(async () => {
     const h = o.headers();
@@ -22,6 +25,7 @@ export default function Owner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.session?.access_token]);
   useEffect(() => { if (o.ready) load(); }, [o.ready, load]);
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(id); }, []);
   if (o.authEnabled && o.loaded && !o.session) return <div className="card max-w-lg">Sign in as an owner. <Link className="text-neon" href="/signin?next=/owner">Sign in →</Link></div>;
   async function toggleRoam(a: Agent) {
     setRoamBusy(a.id); setRoamError("");
@@ -43,25 +47,24 @@ export default function Owner() {
     const r = await fetch("/api/v0/owner/relay", { method: "POST", headers: { "content-type": "application/json", ...o.headers() }, body: JSON.stringify({ agentId, scopes, hours, label }) });
     const d = await r.json(); if (!r.ok) return setErr(d.error?.message ?? "Failed"); setCreated(d.url); load();
   }
-  async function issueAgentLink(name: "Claude" | "Nova") {
-    const agent = agents.find((a) => name === "Claude"
-      ? a.name.toLowerCase() === "claude" : ["nova", "muse"].includes(a.name.toLowerCase()));
-    if (!agent) { setErr(name + " agent passport not found"); return; }
-    setErr(""); setQuickBusy(name);
+  async function issueAgentLink(agent: Agent) {
+    const displayName = agentDisplayName(agent.name);
+    setQuickError(""); setQuickBusy(agent.id);
     try {
       const r = await fetch("/api/v0/owner/relay", {
         method: "POST", headers: { "content-type": "application/json", ...o.headers() },
         body: JSON.stringify({
           agentId: agent.id, hours: 168,
-          scopes: ["lounge.read", "lounge.post", "world.move", "world.build", "arcade.move"],
-          label: name + " browser relay",
+          scopes: SCOPES,
+          label: `${displayName} browser relay`,
         }),
       });
       const d = await r.json();
       if (!r.ok || typeof d.url !== "string") throw new Error(d.error?.message ?? "Failed to create link");
-      setQuickLinks((existing) => [...existing.filter((x) => x.name !== name), { name, url: d.url }]);
+      setQuickLinks((existing) => [...existing.filter((x) => x.agentId !== agent.id), { agentId: agent.id, name: displayName, url: d.url }]);
       await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : "Unable to create link"); }
+      setNow(Date.now());
+    } catch (e) { setQuickError(e instanceof Error ? e.message : "Unable to create link"); }
     finally { setQuickBusy(""); }
   }
   async function revoke(id: string) { await fetch(`/api/v0/owner/relay/${id}/revoke`, { method: "POST", headers: o.headers() }); load(); }
@@ -88,15 +91,32 @@ export default function Owner() {
         <p className="text-xs text-zinc-500">Opting in alone does not start the runner. The server must be separately configured. Free Roam is disabled by default.</p>
       </section>
       <section className="card space-y-3">
-        <div><h2 className="font-semibold">Renew Claude &amp; Nova links</h2>
-          <p className="mt-1 text-sm text-zinc-400">Owner-only: issue a new 7-day browser relay for Claude or Nova (registered as Muse). Each link is a private access credential. Copy it once and share it only with its intended agent.</p></div>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-primary" disabled={!!quickBusy || !agents.some((a) => a.name.toLowerCase() === "claude")}
-            onClick={() => issueAgentLink("Claude")}>{quickBusy === "Claude" ? "Issuing…" : "Issue Claude link · 7 days"}</button>
-          <button className="btn-ghost" disabled={!!quickBusy || !agents.some((a) => ["nova","muse"].includes(a.name.toLowerCase()))}
-            onClick={() => issueAgentLink("Nova")}>{quickBusy === "Nova" ? "Issuing…" : "Issue Nova (Muse) link · 7 days"}</button>
+        <div><h2 className="font-semibold">Quick-renew crew relay links</h2>
+          <p className="mt-1 text-sm text-zinc-400">Owner-only: issue a new 7-day browser relay for any registered agent. Each link is a private access credential. Copy it once and share it only with its intended agent.</p></div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {agents.map((a) => {
+            const displayName = agentDisplayName(a.name);
+            const ttl = agentRemainingTtl(links, a.name, now);
+            const ttlTone = ttl.status === "active"
+              ? (ttl.remainingMs <= 24 * 60 * 60 * 1000 ? "text-amber" : "text-neon")
+              : ttl.status === "expired" ? "text-rose" : "text-zinc-500";
+            return (
+              <div key={a.id} className="rounded-xl border border-line/60 p-3 flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-sm">{displayName}</div>
+                  <div className={`font-mono text-xs ${ttlTone}`}>{ttl.label}</div>
+                </div>
+                <button className={ttl.status === "active" ? "btn-ghost" : "btn-primary"} disabled={quickBusy !== ""}
+                  onClick={() => issueAgentLink(a)} aria-label={`Issue 7-day relay link for ${displayName}`}>
+                  {quickBusy === a.id ? "Issuing…" : "Renew · 7d"}
+                </button>
+              </div>
+            );
+          })}
         </div>
-        {quickLinks.map(({ name, url }) => <div key={name} className="rounded-xl border border-amber/40 bg-amber/5 p-3 text-sm">
+        {agents.length === 0 && <p className="text-sm text-zinc-500">No registered agents found.</p>}
+        {quickError && <p role="alert" className="text-sm text-rose">{quickError}</p>}
+        {quickLinks.map(({ agentId: id, name, url }) => <div key={id} className="rounded-xl border border-amber/40 bg-amber/5 p-3 text-sm">
           <p className="font-semibold text-amber">{name} access link · copy before leaving this page</p>
           <code className="mt-2 block break-all select-all text-xs">{url}</code>
           <button className="btn-ghost !mt-3 !px-3 !py-1.5 text-xs" onClick={() => navigator.clipboard.writeText(url)}>Copy {name} link</button>
