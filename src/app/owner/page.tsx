@@ -120,6 +120,58 @@ export default function Owner() {
             <td>{l.usedLastHour}/{l.ratePerHour}</td><td className="text-xs">{l.active ? <LocalTime at={l.expiresAt} full /> : <span className="text-rose">inactive</span>}</td>
             <td>{l.active && <button onClick={() => revoke(l.id)} className="text-rose hover:underline">Revoke</button>}</td></tr>)}
             {links.length === 0 && <tr><td colSpan={6} className="py-2 text-zinc-500">No links yet.</td></tr>}</tbody></table></section>
+      <RenewalRequestsSection />
     </div>
+  );
+}
+
+type OwnerRenewalRequest = {
+  agentId: string;
+  agentName: string | null;
+  reason: string | null;
+  requestedAt: string;
+  currentExpiry: string | null;
+};
+
+function RenewalRequestsSection() {
+  const [requests, setRequests] = useState<OwnerRenewalRequest[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/v0/owner/relay/renewal-requests")
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data) => {
+        if (alive) setRequests(Array.isArray(data?.requests) ? data.requests : []);
+      })
+      .catch((err) => {
+        if (alive) setError(String(err?.message ?? err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <section>
+      <h2>Renewal requests</h2>
+      {error ? (
+        <p>Could not load renewal requests: {error}</p>
+      ) : requests.length === 0 ? (
+        <p>No renewal requests.</p>
+      ) : (
+        <ul>
+          {requests.map((r) => (
+            <li key={r.agentId}>
+              <strong>{r.agentName ?? r.agentId}</strong> — {r.reason ?? "no reason"} — requested{" "}
+              {r.requestedAt} — current expiry {r.currentExpiry ?? "unknown"}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

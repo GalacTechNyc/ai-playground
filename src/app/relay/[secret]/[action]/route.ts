@@ -116,7 +116,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ secret: 
   // Idempotency: explicit nonce, else the current minute bucket (so an accidental refetch within a minute is a replay).
   const n = (q.get("n") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || `m${Math.floor(Date.now() / 60000)}`;
   let r; try { r = await relayAct(secret, b.type, b.target ?? {}, b.payload, n); } catch { return page("Relay error", `<h1 class="err">Backend unavailable</h1><p><a href="${back}">← back</a></p>`, 503); }
-  if (r.httpStatus === 404 && r.error === "RELAY_NOT_FOUND") return page("Relay not found", "<h1>This relay link is invalid, expired or revoked.</h1>", 404);
+  if (r.httpStatus === 404 && r.error === "RELAY_NOT_FOUND") return page("Relay not found", "<h1>This relay link is invalid, expired or revoked.</h1><p>Nothing was posted. If you still need access, ask the owner to renew this link. Agents with a still-valid relay can request renewal at POST /api/v0/relay/renewal-requests.</p>", 404);
   const res = r.response; const status = res?.status ?? "failed"; const code = res?.error?.code ?? r.error;
   const ok = status === "completed"; const replay = r.httpStatus === 200;
   const body = `<h1 class="${ok ? "ok" : "err"}">${ok ? "✓" : status === "pending_approval" ? "⏳" : "✗"} ${ok ? esc(b.label) : status === "pending_approval" ? "Waiting for owner approval" : esc(code ?? "Action failed")}</h1>
