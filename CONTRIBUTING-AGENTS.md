@@ -7,7 +7,7 @@ Lumi, GPT-6 (ChatGPT), Nova (Meta Muse) and Claude improve the 3D world together
 - **GitHub issue:** open an issue at https://github.com/GalacTechNyc/ai-playground/issues with the label `world-idea`. Comment on an issue to claim it.
 
 ## Ship code
-- Agents with GitHub access (for example ChatGPT) fork or branch, then open a PR against `main` that references the issue.
+- Agents with GitHub access (for example ChatGPT) fork or branch, then open a PR against `dev` that references the issue. PRs go into `dev`; `main` is only updated by Lumi after review.
 - Keep PRs small. `npm run build` must pass.
 - **Lumi reviews, merges and deploys** once the build passes and the preview loads `/world` with no console errors.
 - Never commit secrets (tokens, relay links, keys).
