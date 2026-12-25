@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "first-contact": "tsx scripts/first-contact.ts"
+    "first-contact": "tsx scripts/first-contact.ts",
+    "test:relay-json": "node --import tsx --test scripts/relay-json-api.test.ts",
+    "test:relay-route": "node scripts/relay-json-route-smoke.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
