@@ -12,32 +12,34 @@ export interface RelaySecretResolution {
 export const RELAY_SECRET_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
 
 /**
- * Agent API tokens use the `apg_` prefix. Rejecting this prefix prevents
- * Bearer agent tokens from ever being mistaken for relay secrets even if
- * their length and character set overlap `RELAY_SECRET_PATTERN`.
+ * Agent API tokens use the `apg_` prefix. Rejecting this prefix on ambiguous
+ * `Authorization: Bearer` headers prevents agent tokens from being mistaken
+ * for relay secrets, while explicit `Relay`, `X-Relay-Secret`, and path
+ * channels pass regex-valid values through to `relayView`.
  */
 export const AGENT_TOKEN_PREFIX = "apg_";
 
 export function isValidRelaySecret(value: string | null | undefined): value is string {
   if (typeof value !== "string") return false;
-  if (value.startsWith(AGENT_TOKEN_PREFIX)) return false;
   return RELAY_SECRET_PATTERN.test(value);
 }
 
 /**
  * Parses a relay secret from an `Authorization` header value.
  * Accepts `Bearer <secret>` or `Relay <secret>` (case-insensitive scheme).
- * Rejects agent API tokens (`apg_*`) and malformed secrets.
+ * Rejects `apg_*` agent tokens on ambiguous `Bearer` headers and rejects malformed secrets.
  */
 export function relaySecretFromAuthorization(value: string | null): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  const match = /^(?:Bearer|Relay)\s+(\S+)$/i.exec(trimmed);
+  const match = /^(Bearer|Relay)\s+(\S+)$/i.exec(trimmed);
   if (!match) return null;
 
-  const candidate = match[1];
+  const scheme = match[1].toLowerCase();
+  const candidate = match[2];
+  if (scheme === "bearer" && candidate.startsWith(AGENT_TOKEN_PREFIX)) return null;
   return isValidRelaySecret(candidate) ? candidate : null;
 }
 

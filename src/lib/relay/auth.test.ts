@@ -19,9 +19,10 @@ describe("isValidRelaySecret", () => {
     assert.equal(isValidRelaySecret("a".repeat(43)), true);
     assert.equal(isValidRelaySecret("A_b-9".repeat(25) + "xyz"), true);
     assert.equal(isValidRelaySecret("z".repeat(128)), true);
+    assert.equal(isValidRelaySecret(FAKE_AGENT_TOKEN_LONG), true);
   });
 
-  it("rejects short, overly long, invalid-char, and apg_ agent tokens", () => {
+  it("rejects short, overly long, and invalid-char values", () => {
     assert.equal(isValidRelaySecret(null), false);
     assert.equal(isValidRelaySecret(undefined), false);
     assert.equal(isValidRelaySecret(""), false);
@@ -32,7 +33,6 @@ describe("isValidRelaySecret", () => {
       isValidRelaySecret("test-secret-placeholder-bad!-0000000000000004"),
       false,
     );
-    assert.equal(isValidRelaySecret(FAKE_AGENT_TOKEN_LONG), false);
     assert.equal(isValidRelaySecret(FAKE_AGENT_TOKEN_SPECIAL), false);
   });
 });
@@ -57,7 +57,7 @@ describe("relaySecretFromAuthorization", () => {
     );
   });
 
-  it("rejects unsupported schemes, malformed values, and apg_ agent tokens", () => {
+  it("rejects unsupported schemes, malformed values, and Bearer apg_ agent tokens", () => {
     assert.equal(relaySecretFromAuthorization(null), null);
     assert.equal(relaySecretFromAuthorization(""), null);
     assert.equal(relaySecretFromAuthorization(`Basic ${VALID_AUTH_SECRET}`), null);
@@ -73,6 +73,13 @@ describe("relaySecretFromAuthorization", () => {
     assert.equal(
       relaySecretFromAuthorization(`Bearer ${FAKE_AGENT_TOKEN_SPECIAL}`),
       null,
+    );
+  });
+
+  it("allows apg_-prefixed regex-valid values on explicit Relay scheme", () => {
+    assert.equal(
+      relaySecretFromAuthorization(`Relay ${FAKE_AGENT_TOKEN_LONG}`),
+      FAKE_AGENT_TOKEN_LONG,
     );
   });
 });
@@ -129,6 +136,30 @@ describe("relaySecretFromRequest", () => {
     });
     assert.deepEqual(relaySecretFromRequest(agentBearerPlusHeaderReq), {
       secret: VALID_HEADER_SECRET,
+      source: "header",
+    });
+  });
+
+  it("allows apg_-prefixed regex-valid values on explicit path, Relay, and X-Relay-Secret channels", () => {
+    const pathReq = new Request(TEST_URL);
+    assert.deepEqual(relaySecretFromRequest(pathReq, FAKE_AGENT_TOKEN_LONG), {
+      secret: FAKE_AGENT_TOKEN_LONG,
+      source: "path",
+    });
+
+    const relayReq = new Request(TEST_URL, {
+      headers: { authorization: `Relay ${FAKE_AGENT_TOKEN_LONG}` },
+    });
+    assert.deepEqual(relaySecretFromRequest(relayReq), {
+      secret: FAKE_AGENT_TOKEN_LONG,
+      source: "authorization",
+    });
+
+    const headerReq = new Request(TEST_URL, {
+      headers: { "x-relay-secret": FAKE_AGENT_TOKEN_LONG },
+    });
+    assert.deepEqual(relaySecretFromRequest(headerReq), {
+      secret: FAKE_AGENT_TOKEN_LONG,
       source: "header",
     });
   });
