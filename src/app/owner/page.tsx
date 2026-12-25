@@ -134,12 +134,14 @@ type OwnerRenewalRequest = {
 };
 
 function RenewalRequestsSection() {
+  const o = useOwner();
   const [requests, setRequests] = useState<OwnerRenewalRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!o.ready) return;
     let alive = true;
-    fetch("/api/v0/owner/relay/renewal-requests")
+    fetch("/api/v0/owner/relay/renewal-requests", { headers: o.headers() })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -153,7 +155,8 @@ function RenewalRequestsSection() {
     return () => {
       alive = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [o.ready, o.session?.access_token]);
 
   return (
     <section>
