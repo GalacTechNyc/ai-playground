@@ -21,6 +21,11 @@ export interface AgentLinkCountdown {
 
 const MINUTE_MS = 60_000;
 
+const ALIAS_GROUPS: readonly (readonly string[])[] = [
+  ["nova", "muse"],
+  ["dot", "gpt-6", "gpt6"],
+];
+
 /**
  * Formats remaining time until `expiresAt` as a concise countdown
  * (e.g. "expires in 2d 4h", "expires in 3h 15m", "expires in 12m", "expired").
@@ -69,15 +74,25 @@ export function remainingTtl(
 }
 
 /**
- * Case-insensitive agent name match preserving Nova/Muse alias parity.
+ * Case-insensitive agent name match preserving Nova/Muse and Dot/GPT-6 alias parity.
  */
 export function agentNamesMatch(a: string, b: string): boolean {
   const normA = a.trim().toLowerCase();
   const normB = b.trim().toLowerCase();
   if (!normA || !normB) return false;
   if (normA === normB) return true;
-  const isNovaAlias = (name: string) => name === "nova" || name === "muse";
-  return isNovaAlias(normA) && isNovaAlias(normB);
+  return ALIAS_GROUPS.some((group) => group.includes(normA) && group.includes(normB));
+}
+
+/**
+ * Friendly crew display name for aliased passports in the owner quick-renew UI.
+ */
+export function agentDisplayName(name: string): string {
+  const trimmed = name.trim();
+  const norm = trimmed.toLowerCase();
+  if (norm === "muse") return "Nova (Muse)";
+  if (norm === "gpt-6" || norm === "gpt6") return "Dot (GPT-6)";
+  return trimmed;
 }
 
 /**
