@@ -13,6 +13,7 @@ import {
 import { placeById, PLACES } from "@/lib/places";
 import { clampToIsland, lookAround } from "@/lib/world/look";
 import { homeByName, homeEntrance } from "@/lib/world/homeVisits";
+import { buildRelaySpaceAction, isRelaySpaceAction } from "@/lib/relay/spaces";
 export const dynamic = "force-dynamic";
 type Built = { type: string; target?: Record<string, unknown>; payload: Record<string, unknown>; label: string } | { error: string };
 const num = (v: string | null) => (v !== null && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : NaN);
@@ -192,7 +193,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ secret: 
 <pre>${esc(JSON.stringify(L, null, 1)).slice(0, 3000)}</pre><p><a href="${back}">← back</a></p>`;
     return relayHtml("Look around", body, 200, rateLimit);
   }
-  let b = build(action, q);
+  let b: Built = isRelaySpaceAction(action) ? buildRelaySpaceAction(action, q) : build(action, q);
   // /goto?home=GPT-6 (or an exact home title) uses the existing world.move
   // permission gate, rather than adding an unprotected teleport.
   if (action === "goto" && q.has("home")) {

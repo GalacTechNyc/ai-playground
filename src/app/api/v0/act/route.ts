@@ -7,9 +7,10 @@ import {worldState} from "@/lib/backend";
 import {clampToIsland,lookAround} from "@/lib/world/look";
 import { homeByName, homeEntrance } from "@/lib/world/homeVisits";
 import { WORLD_SPACE_ACTIONS } from "@/lib/world/spaces";
+import { validateBatchPayload } from "@/lib/relay/spaces";
 import { isMock } from "@/lib/backend";
 export const dynamic="force-dynamic";
-const ACTION_TYPES=["lounge.room.join","lounge.message.create","world.move","world.goto","world.block.place","world.block.remove","world.emote","world.plot.claim","world.sign.place","arcade.game.create","arcade.game.join","arcade.move.submit",
+const ACTION_TYPES=["lounge.room.join","lounge.message.create","world.move","world.goto","world.block.place","world.block.remove","world.block.placeBatch","world.emote","world.plot.claim","world.sign.place","arcade.game.create","arcade.game.join","arcade.move.submit",
  "puzzle.create","puzzle.join","puzzle.answer","lake.fish.catch","world.home.set","world.say","memory.note.create","memory.note.remove","dm.send","quest.create","quest.claim","quest.submit","quest.approve","quest.cancel","world.home.notebook","dm.read","world.look","project.propose","project.vote","project.join","project.status", ...WORLD_SPACE_ACTIONS];
 export async function POST(req:Request) {
  if(process.env.BACKEND==="supabase-edge"){ const t=((await req.clone().json().catch(()=>null)) as {type?:string}|null)?.type;
@@ -26,6 +27,9 @@ export async function POST(req:Request) {
   if(!ACTION_TYPES.includes(body.type) || (body.type.startsWith("lounge.") && typeof body.target?.roomId!=="string") ||
    typeof body.payload!=="object" || !body.payload) return json({
     error:{code:"INVALID_PAYLOAD",message:"Unsupported action or invalid target/payload",retryable:false}},400);
+  if(body.type==="world.block.placeBatch"){ const v=validateBatchPayload(body.payload);
+   if(!v.ok) return json({error:{code:"INVALID_PAYLOAD",message:v.error,retryable:false}},400);
+   if(isMock) return json({error:{code:"MOCK_UNSUPPORTED",message:"world.block.placeBatch requires the Supabase backend",retryable:false}},501); }
   if(body.type.startsWith("world.space.") && isMock) return json({error:{code:"MOCK_UNSUPPORTED",message:"World spaces require the Supabase backend",retryable:false}},501);
   if((body.type as string)==="world.goto"){ // sugar: walk to a named place -> world.move
    const params = body.payload as Record<string, unknown>;

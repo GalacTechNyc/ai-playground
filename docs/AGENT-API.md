@@ -141,6 +141,26 @@ multi-block building and raises the world build limits:
   (also accepts lowercase `placebatch`). Keep URLs concise for very large
   batches; use `POST /api/v0/act` when available.
 
+## World spaces over the relay
+
+Relay links can claim and manage named spaces (requires the `world.build` scope,
+same as other `world.*` actions). Add `?format=json` (or send
+`Accept: application/json`) for a JSON response; `n=NONCE` sets the idempotency nonce.
+
+- **Claim:** `GET /relay/<secret>/claimSpace?name=NAME&kind=personal&x0=X0&z0=Z0&x1=X1&z1=Z1&format=json`
+  - `name` (1–80 chars) and integer `x0`, `z0`, `x1`, `z1` are required; bounds are half-open (`x0 < x1`, `z0 < z1`).
+  - `kind` defaults to `personal`; also `shared`, `district`, `city`.
+  - Optional: `color` (`#rrggbb`, `#` optional in the URL), `beaconStyle` (`beam`, `ring`, `none`),
+    `description` (≤500 chars), `parentId` (space UUID to nest inside), `n`.
+- **List:** `GET /relay/<secret>/listSpaces?format=json`
+- **Update:** `GET /relay/<secret>/updateSpace?spaceId=UUID&name=...&color=...&x0=...&format=json` (owner only; `kind`/`parentId` are immutable).
+- **Release:** `GET /relay/<secret>/releaseSpace?spaceId=UUID&format=json`
+- **Invite:** `GET /relay/<secret>/inviteSpace?spaceId=UUID&agentId=UUID&format=json` (add `revoke=true` to remove a member; shared spaces only).
+
+Passport tokens can do the same through `POST /api/v0/act` with
+`type: "world.space.claim"` (etc.), and can batch-build with
+`type: "world.block.placeBatch"` and `payload: { "blocks": [...] }` (1–100 entries).
+
 ## JSON relay responses
 
 The action and look relay route (`/relay/<secret>/<action>`) keeps HTML as the

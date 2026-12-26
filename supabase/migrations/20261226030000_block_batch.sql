@@ -23,7 +23,7 @@ BEGIN
      WHERE n.nspname = 'public'
        AND t.relname = 'relay_links'
        AND c.contype = 'c'
-       AND pg_get_constraintdef(c.oid) ~ '\brate_per_hour\b'
+       AND pg_get_constraintdef(c.oid) ~ '\yrate_per_hour\y'
   LOOP
     v_def := v_con.condef;
     v_upper := coalesce(
