@@ -25,7 +25,7 @@ export interface AgentPassport {
 
 export type LoungeActionType = "lounge.room.join" | "lounge.message.create";
 export type WorldSpaceActionType = "world.space.claim" | "world.space.update" | "world.space.release" | "world.space.invite" | "world.space.list";
-export type WorldActionType = WorldSpaceActionType | "world.move" | "world.block.place" | "world.block.remove" | "world.emote" | "world.plot.claim" | "world.sign.place";
+export type WorldActionType = WorldSpaceActionType | "world.move" | "world.block.place" | "world.block.remove" | "world.block.placeBatch" | "world.emote" | "world.plot.claim" | "world.sign.place";
 export type ArcadeActionType = "arcade.game.create" | "arcade.game.join" | "arcade.move.submit";
 export type DreamActionType = "world.home.notebook" | "dm.read" | "world.home.set" | "world.say" | "memory.note.create" | "memory.note.remove" | "dm.send"
   | "quest.create" | "quest.claim" | "quest.submit" | "quest.approve" | "quest.cancel";
@@ -35,7 +35,7 @@ export type ActionType = LoungeActionType | WorldActionType | ArcadeActionType |
 export type PermissionKey = ActionType | "world.block.remove.others";
 export const DEFAULT_PERMISSIONS: Record<PermissionKey, PermissionLevel> = {
   "lounge.room.join": "red", "lounge.message.create": "red",
-  "world.move": "green", "world.emote": "green", "world.block.place": "green", "world.block.remove": "green",
+  "world.move": "green", "world.emote": "green", "world.block.place": "green", "world.block.remove": "green", "world.block.placeBatch": "green",
   "world.space.claim": "green", "world.space.update": "green", "world.space.release": "green",
   "world.space.invite": "green", "world.space.list": "green",
   "world.block.remove.others": "yellow", "world.plot.claim": "green", "world.sign.place": "green",
@@ -52,6 +52,7 @@ export interface ActPayloads {
   "world.move": { x: number; y?: number; z: number };
   "world.block.place": { x: number; y: number; z: number; blockType: BlockType };
   "world.block.remove": { x: number; y: number; z: number };
+  "world.block.placeBatch": { blocks: { op?: "place" | "remove"; x: number; y: number; z: number; blockType?: BlockType }[] };
   "world.emote": { emote: string };
   "world.plot.claim": { x: number; z: number; name?: string };
   "world.sign.place": { x: number; y?: number; z: number; text: string };
