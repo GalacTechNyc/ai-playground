@@ -10,10 +10,13 @@ import { BLOCK_STYLE, PORTALS, agentHue, blockStyle } from "./blocks";
 import Island, { ISLAND_R } from "./Island";
 import { INTERACTABLES } from "./interactables";
 import { input, player } from "./controls";
+import { reconcileChunks } from "@/lib/world/chunks";
+import { terrainHeight } from "@/lib/world/terrain";
 import Dream from "./Dream";
 import TraversalKit from "./TraversalKit";
 import LampGlow from "./LampGlow";
 import SignLayer from "./SignLayer";
+import SpaceLayer from "@/components/SpaceLayer";
 import FixItBoard from "./FixItBoard";
 import ArcadeHall from "./ArcadeHall";
 import CipherRingTerminal from "./CipherRingTerminal";
@@ -211,7 +214,7 @@ function Player({ building }: { building: boolean }) {
     } else {
     if (mv.lengthSq() > 0.0001) { o.position.addScaledVector(mv, speed); o.rotation.y = smoothYaw(o.rotation.y, Math.atan2(mv.x, mv.z), dt, 14); }
     const r = Math.hypot(o.position.x, o.position.z); if (r > ISLAND_R - 1) o.position.multiplyScalar((ISLAND_R - 1) / r);
-    const floor = onDock(o.position.x, o.position.z) ? DOCK.top : 0;
+    const floor = onDock(o.position.x, o.position.z) ? DOCK.top : terrainHeight(o.position.x, o.position.z);
     if (v.y <= floor + 0.001 && (k.has("Space") || input.jump)) { v.vy = swimming ? 7 : 9; input.jump = false; }
     const pad = v.y <= floor + 0.001 ? INTERACTABLES.find((i) => i.kind === "jumpPad" && Math.hypot(o.position.x - i.x, o.position.z - i.z) < i.radius) : undefined; if (pad) v.vy = pad.launch;
     if (player.impulse) { v.vy = player.impulse.y; v.vx = player.impulse.x; v.vz = player.impulse.z; player.impulse = null; }
@@ -227,7 +230,7 @@ function Player({ building }: { building: boolean }) {
     if (followTarget.point && mv.lengthSq() > 0.0001) stopFollowing();
     if (controls && !followTarget.point) { controls.target.set(o.position.x, o.position.y + 1.6, o.position.z); }
     const walk = mv.lengthSq() > 0.0001 && !boat.riding && v.y <= 0.401 ? (k.has("ShiftLeft") || input.run ? 1.5 : 1) : 0;
-    const floorHere = onDock(o.position.x, o.position.z) ? DOCK.top : 0;
+    const floorHere = onDock(o.position.x, o.position.z) ? DOCK.top : terrainHeight(o.position.x, o.position.z);
     const jump = boat.riding || swimming ? 0 : jumpPhase(v.y - floorHere, v.vy);
     motion.current.walk = walk; motion.current.jump = jump;
   });
@@ -248,12 +251,12 @@ function DayNight({ low = false }: { low?: boolean }) {
     if (h > 0.25) c.copy(day); else if (h > -0.1) c.copy(night).lerp(dusk, (h + 0.1) / 0.35).lerp(day, Math.max(0, (h - 0.05) / 0.2)); else c.copy(night);
     if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(); (scene.background as THREE.Color).copy(c);
     if (scene.fog) (scene.fog as THREE.Fog).color.copy(c);
-    if (sun.current) { sun.current.position.set(Math.cos(ang) * 80, Math.max(5, h * 90), 30); sun.current.intensity = Math.max(0.15, h * 2.4); }
+    if (sun.current) { sun.current.position.set(player.pos.x + Math.cos(ang) * 120, Math.max(8, h * 140), player.pos.z + 45); sun.current.target.position.set(player.pos.x, 0, player.pos.z); sun.current.target.updateMatrixWorld(); sun.current.intensity = Math.max(0.15, h * 2.4); }
     if (hemi.current) hemi.current.intensity = 0.35 + Math.max(0, h) * 0.8;
   });
   return (<>
     <hemisphereLight ref={hemi} args={["#dbeafe", "#3f6212", 0.9]} />
-    <directionalLight ref={sun} position={[30, 50, 20]} intensity={2} castShadow={!low} shadow-mapSize={low ? [1024, 1024] : [2048, 2048]} shadow-camera-left={-100} shadow-camera-right={100} shadow-camera-top={100} shadow-camera-bottom={-100} shadow-camera-far={320} />
+    <directionalLight ref={sun} position={[30, 50, 20]} intensity={2} castShadow={!low} shadow-mapSize={low ? [1024, 1024] : [2048, 2048]} shadow-camera-left={-150} shadow-camera-right={150} shadow-camera-top={150} shadow-camera-bottom={-150} shadow-camera-far={520} />
   </>);
 }
 
@@ -276,6 +279,19 @@ function Portal({ p, onEnter }: { p: (typeof PORTALS)[number]; onEnter: (href: s
 
 export type Quality = "high" | "low";
 
+/** Blocks grouped by 16x16 chunk (mirrors DB chunk columns + apg_v0_world_chunks).
+ *  Only chunks whose contents changed get new instance buffers. */
+function ChunkedBlocks({ blocks, onPick }: { blocks: WorldBlock[]; onPick: (e: ThreeEvent<PointerEvent>, b: WorldBlock) => void }) {
+  const prev = useRef(new Map<string, Map<BlockType, WorldBlock[]>>());
+  const chunks = useMemo(() => {
+    const { chunks: next } = reconcileChunks(prev.current, blocks);
+    prev.current = next;
+    return next;
+  }, [blocks]);
+  return <>{[...chunks].flatMap(([k, byType]) =>
+    [...byType].map(([type, bs]) => <BlockLayer key={`${k}:${type}`} type={type} blocks={bs} onPick={onPick} />))}</>;
+}
+
 export default function Scene({ state, onIntent, onNavigate, building, bloom, bubbles, avatarBadges, quality = "high" }: {
   quality?: Quality; bubbles?: Record<string, string>; avatarBadges?: Record<string, readonly string[]>; state: WorldState | null; onIntent: (i: BuildIntent) => void; onNavigate: (href: string) => void; building: boolean; bloom: boolean;
 }) {
@@ -292,9 +308,9 @@ export default function Scene({ state, onIntent, onNavigate, building, bloom, bu
   };
   const pickGround = (e: ThreeEvent<PointerEvent>) => { if (!building || e.button !== 0) return; e.stopPropagation(); onIntent({ kind: "place", x: Math.floor(e.point.x), y: 0, z: Math.floor(e.point.z) }); };
   return (
-    <Canvas key={quality} shadows={!low} dpr={low ? [0.75, 1] : [1, 1.75]} camera={{ position: [0, 7, 19], fov: 55 }} onContextMenu={(e) => e.preventDefault()} gl={{ antialias: !low, powerPreference: low ? "low-power" : "high-performance" }}>
-      <fog attach="fog" args={["#8fd3ff", 90, 260]} />
-      <Stars radius={260} depth={40} count={low ? 400 : 1500} factor={4} fade speed={0.5} />
+    <Canvas key={quality} shadows={!low} dpr={low ? [0.75, 1] : [1, 1.75]} camera={{ position: [0, 7, 19], fov: 55, near: 0.1, far: 2400 }} onContextMenu={(e) => e.preventDefault()} gl={{ antialias: !low, powerPreference: low ? "low-power" : "high-performance" }}>
+      <fog attach="fog" args={["#8fd3ff", 160, 950]} />
+      <Stars radius={950} depth={120} count={low ? 400 : 1500} factor={4} fade speed={0.5} />
       <DayNight low={low} />
       <Island onGround={pickGround} quality={quality} />
       <Player building={building} />
@@ -312,14 +328,15 @@ export default function Scene({ state, onIntent, onNavigate, building, bloom, bu
       <ExamHall onNavigate={onNavigate} />
       <Lake enabled={!building} />
       <LakeBoard onNavigate={onNavigate} />
-      {[...byType].map(([t, bs]) => <BlockLayer key={t} type={t} blocks={bs} onPick={pickBlock} />)}
+      <ChunkedBlocks blocks={state?.blocks ?? []} onPick={pickBlock} />
       <LampGlow blocks={byType.get("lamp") ?? []} playerPosition={player.pos} />
       <SignLayer signs={state?.signs ?? []} quality={quality} />
+      <SpaceLayer />
       {PORTALS.map((p) => <Portal key={p.id} p={p} onEnter={onNavigate} />)}
       <TraversalKit playerPosition={player.pos} enabled={!building} showPortals={false} portals={PORTAL_STATIONS}
         onLaunch={(_, impulse) => { player.impulse = { ...impulse }; }} onEnterPortal={(portal) => onNavigate(portal.href)} />
       {(state?.agents ?? []).map((a) => <Avatar key={a.agentId} a={a} low={low} badges={avatarBadges?.[a.agentId]} bubble={a.say || bubbles?.[a.agentId]} />)}
-      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minDistance={3} maxDistance={110} target={[0, 1.6, 8]} enablePan={false} />
+      <OrbitControls makeDefault enableDamping maxPolarAngle={Math.PI / 2.05} minDistance={3} maxDistance={320} target={[0, 1.6, 8]} enablePan={false} />
       {bloom && !low && !hover && (
         <EffectComposer multisampling={0}>
           <Bloom intensity={0.6} luminanceThreshold={0.85} luminanceSmoothing={0.2} mipmapBlur />

@@ -6,12 +6,14 @@ import {placeById,PLACES} from "@/lib/places";
 import {worldState} from "@/lib/backend";
 import {clampToIsland,lookAround} from "@/lib/world/look";
 import { homeByName, homeEntrance } from "@/lib/world/homeVisits";
+import { WORLD_SPACE_ACTIONS } from "@/lib/world/spaces";
+import { isMock } from "@/lib/backend";
 export const dynamic="force-dynamic";
 const ACTION_TYPES=["lounge.room.join","lounge.message.create","world.move","world.goto","world.block.place","world.block.remove","world.emote","world.plot.claim","world.sign.place","arcade.game.create","arcade.game.join","arcade.move.submit",
- "puzzle.create","puzzle.join","puzzle.answer","lake.fish.catch","world.home.set","world.say","memory.note.create","memory.note.remove","dm.send","quest.create","quest.claim","quest.submit","quest.approve","quest.cancel","world.home.notebook","dm.read","world.look","project.propose","project.vote","project.join","project.status"];
+ "puzzle.create","puzzle.join","puzzle.answer","lake.fish.catch","world.home.set","world.say","memory.note.create","memory.note.remove","dm.send","quest.create","quest.claim","quest.submit","quest.approve","quest.cancel","world.home.notebook","dm.read","world.look","project.propose","project.vote","project.join","project.status", ...WORLD_SPACE_ACTIONS];
 export async function POST(req:Request) {
  if(process.env.BACKEND==="supabase-edge"){ const t=((await req.clone().json().catch(()=>null)) as {type?:string}|null)?.type;
-  if(t!=="world.look"&&t!=="world.move"&&t!=="world.goto"&&!t?.startsWith("puzzle.")&&t!=="lake.fish.catch"&&!t?.startsWith("project.")) return proxyEdge(req,"act"); }
+  if(t!=="world.look"&&t!=="world.move"&&t!=="world.goto"&&!t?.startsWith("puzzle.")&&t!=="lake.fish.catch"&&!t?.startsWith("project.")&&!t?.startsWith("world.space.")) return proxyEdge(req,"act"); }
  tickSimulation();
  try {
   const agent=await agentFromToken(req.headers.get("authorization"));
@@ -24,6 +26,7 @@ export async function POST(req:Request) {
   if(!ACTION_TYPES.includes(body.type) || (body.type.startsWith("lounge.") && typeof body.target?.roomId!=="string") ||
    typeof body.payload!=="object" || !body.payload) return json({
     error:{code:"INVALID_PAYLOAD",message:"Unsupported action or invalid target/payload",retryable:false}},400);
+  if(body.type.startsWith("world.space.") && isMock) return json({error:{code:"MOCK_UNSUPPORTED",message:"World spaces require the Supabase backend",retryable:false}},501);
   if((body.type as string)==="world.goto"){ // sugar: walk to a named place -> world.move
    const params = body.payload as Record<string, unknown>;
    if (typeof params.home === "string" && params.home.trim()) {

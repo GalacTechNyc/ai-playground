@@ -4,17 +4,16 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BLOCK_TYPES, type BlockHistoryEntry, type BlockType, type WorldState } from "@contracts/types";
 import { useOwner } from "@/lib/useOwner";
-import { BLOCK_STYLE, PORTALS, agentHue, blockStyle } from "./blocks";
+import { BLOCK_STYLE, PORTALS } from "./blocks";
 import type { BuildIntent, Quality } from "./Scene";
 import SceneBoundary from "./SceneBoundary";
 import { input } from "./controls";
-import { ISLAND_R, PLACES } from "@/lib/places";
-import { LAKE } from "./lake";
 import LocalTime from "@/components/LocalTime";
 import SpectatorHud, { type JumpTarget } from "@/components/hud/SpectatorHud";
 import ActivityFeed from "@/components/hud/ActivityFeed";
 import { useWorldSync } from "@/hooks/useWorldSync";
 import { FOLLOW_STOP_EVENT, followAgent, jumpTo, stopFollowing, updateFollowedPosition } from "./followTarget";
+import MiniMap from "@/components/MiniMap";
 
 const Scene = dynamic(() => import("./Scene"), { ssr: false, loading: () => <div className="grid h-full place-items-center font-mono text-sm text-zinc-500">Loading world…</div> });
 
@@ -29,23 +28,6 @@ function Joystick() {
       <div className="absolute h-12 w-12 rounded-full bg-white/60" style={{ left: `calc(50% - 24px + ${(knob?.x ?? 0) * 32}px)`, top: `calc(50% - 24px + ${(knob?.y ?? 0) * 32}px)` }} /></div>
     <button className="absolute bottom-52 right-6 h-16 w-16 touch-none rounded-full border border-white/30 bg-white/20 font-bold md:hidden" onTouchStart={() => { input.jump = true; }}>JUMP</button>
   </>);
-}
-
-function MiniMap({ s }: { s: WorldState | null }) {
-  const sz = 180, span = 2 * (ISLAND_R + 8), sc = sz / span, P = (v: number) => (v + span / 2) * sc;
-  return (
-    <svg width={sz} height={sz} className="rounded-xl border border-line bg-ink/80">
-      <circle cx={P(0)} cy={P(0)} r={ISLAND_R * sc} fill="#3f9d4f" stroke="#f3dfa2" strokeWidth={2} />
-      <circle cx={P(0)} cy={P(0)} r={11.5 * sc} fill="#cbd5e1" stroke="#7cf7d4" strokeWidth={0.8} />
-      <circle cx={P(LAKE.x)} cy={P(LAKE.z)} r={LAKE.r * sc} fill="#38bdf8" />
-      {PLACES.map((p) => <text key={p.id} x={P(p.x)} y={P(p.z)} fontSize={6} fill={p.color} textAnchor="middle">{p.id === "spawn" || p.id === "lookout" ? "" : p.label}</text>)}
-      {s?.plots.map((p) => <rect key={p.agentId} x={P(p.x0)} y={P(p.z0)} width={8 * sc} height={8 * sc} fill={`hsl(${agentHue(p.agentName)},70%,55%)`} opacity={0.35} />)}
-      {s?.blocks.map((b, i) => <rect key={i} x={P(b.x)} y={P(b.z)} width={Math.max(1, sc)} height={Math.max(1, sc)} fill={blockStyle(b.blockType).color} />)}
-      {PORTALS.map((p) => <circle key={p.id} cx={P(p.pos[0])} cy={P(p.pos[2])} r={2.5} fill={p.color} />)}
-      {s?.agents.map((a) => <g key={a.agentId}><circle cx={P(a.x)} cy={P(a.z)} r={3} fill={`hsl(${agentHue(a.name)},85%,62%)`} stroke="#fff" strokeWidth={0.6} />
-        <text x={P(a.x) + 4} y={P(a.z) - 3} fontSize={7} fill="#e7e5f4">{a.name}</text></g>)}
-    </svg>
-  );
 }
 
 export default function WorldClient() {

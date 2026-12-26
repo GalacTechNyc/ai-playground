@@ -17,6 +17,12 @@ export async function GET(req: Request) {
       if (!a) return json({ error: { code: "INVALID_REQUEST", message: "Give agent=, place=, or x=&z= (or a Bearer token)", retryable: false } }, 400);
       x = a.x; z = a.z; self = a.agentId;
     }
+    if (!self && req.headers.get("authorization")) {
+      try {
+        const me = await agentFromToken(req.headers.get("authorization"));
+        if (me) self = me.id;
+      } catch { /* ignore invalid optional token when explicit look coords/place were provided */ }
+    }
     return json({ version: "v0", ...lookAround(s, x, z, Number(q.get("radius")) || 12, self) });
   } catch { return json({ error: { code: "BACKEND_UNAVAILABLE", message: "Unable to read world", retryable: true } }, 503); }
 }
