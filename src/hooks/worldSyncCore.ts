@@ -191,6 +191,9 @@ function dataOf(m: SyncModel): Data {
 
 /** A fresh poll snapshot arrived (its fetch started at `startedAt`). Replays realtime events received since then. */
 export function applySnapshot(m: SyncModel, s: WorldState, startedAt: number): SyncModel {
+  // Polls can resolve out of order: a slow poll that started before the snapshot we already
+  // applied is stale, and applying it would roll state back (e.g. drop a live block). Ignore it.
+  if (m.snapshot && startedAt < m.snapshotAt) return m;
   const agents = s.agents ?? [];
   const embedded = normalizeSpaces((s as unknown as { spaces?: unknown }).spaces);
   let d: Data = {

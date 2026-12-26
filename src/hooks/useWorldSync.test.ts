@@ -103,6 +103,31 @@ test("events that race an in-flight poll are replayed on top of the snapshot", (
   assert.ok(m.blocks.some((b) => b.x === 9 && b.blockType === "glass"));
 });
 
+test("a slow poll that started earlier cannot overwrite a newer snapshot (out-of-order polls)", () => {
+  // Poll A starts at T0+1000.
+  const pollAStartedAt = T0 + 1000;
+  let m = base();
+  // A live block arrives via realtime at T0+1500.
+  m = applyRealtime(m, ev("world_blocks", "INSERT", { x: 9, y: 1, z: 9, block_type: "glass", placed_by: "a2" }, T0 + 1500));
+  assert.ok(m.blocks.some((b) => b.x === 9 && b.blockType === "glass"));
+  // Poll B starts at T0+2000 and returns, including the new block.
+  const pollB = snapshot();
+  pollB.blocks = [...pollB.blocks, { x: 9, y: 1, z: 9, blockType: "glass", placedBy: "a2" }];
+  m = applySnapshot(m, pollB, T0 + 2000);
+  assert.ok(m.blocks.some((b) => b.x === 9 && b.blockType === "glass"));
+  assert.equal(m.snapshotAt, T0 + 2000);
+  // Late Poll A returns without the block: it must be ignored and the block must remain.
+  const before = m;
+  m = applySnapshot(m, snapshot(), pollAStartedAt);
+  assert.equal(m, before);
+  assert.ok(m.blocks.some((b) => b.x === 9 && b.blockType === "glass"), "live block must survive a late, older poll");
+  assert.equal(m.snapshotAt, T0 + 2000);
+  // A newer poll still applies normally.
+  m = applySnapshot(m, pollB, T0 + 3000);
+  assert.equal(m.snapshotAt, T0 + 3000);
+  assert.ok(m.blocks.some((b) => b.x === 9 && b.blockType === "glass"));
+});
+
 test("events older than the snapshot start are superseded by the snapshot", () => {
   let m = applyRealtime(base(), ev("world_blocks", "INSERT", { x: 9, y: 1, z: 9, block_type: "glass", placed_by: "a2" }, T0 + 100));
   assert.equal(m.blocks.length, 2);
