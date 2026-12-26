@@ -85,7 +85,9 @@ describe("lookAround", () => {
   it("preserves ISLAND_RADIUS and clampToIsland unchanged", () => {
     assert.equal(ISLAND_RADIUS, WALK_R);
     assert.deepEqual(clampToIsland(10, 20), { x: 10, z: 20 });
-    const clamped = clampToIsland(200, 0);
+    // 200 is inside the expanded walk radius (WALK_R 380); clamp a point past the rim.
+    assert.deepEqual(clampToIsland(200, 0), { x: 200, z: 0 });
+    const clamped = clampToIsland(500, 0);
     assert.deepEqual(clamped, { x: WALK_R, z: 0 });
   });
 

@@ -9,6 +9,10 @@ import type { BuildIntent, Quality } from "./Scene";
 import SceneBoundary from "./SceneBoundary";
 import { input } from "./controls";
 import LocalTime from "@/components/LocalTime";
+import SpectatorHud, { type JumpTarget } from "@/components/hud/SpectatorHud";
+import ActivityFeed from "@/components/hud/ActivityFeed";
+import { useWorldSync } from "@/hooks/useWorldSync";
+import { FOLLOW_STOP_EVENT, followAgent, jumpTo, stopFollowing, updateFollowedPosition } from "./followTarget";
 import MiniMap from "@/components/MiniMap";
 
 const Scene = dynamic(() => import("./Scene"), { ssr: false, loading: () => <div className="grid h-full place-items-center font-mono text-sm text-zinc-500">Loading world…</div> });
@@ -75,8 +79,29 @@ export default function WorldClient() {
         setBubbles(Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, v.c]))); });
     pull(); const t = setInterval(pull, 4000); return () => clearInterval(t);
   }, []);
-  const load = useCallback(() => fetch("/api/v0/world", { cache: "no-store" }).then((r) => r.json()).then((d) => { if (d.error) setErr(d.error.message); else { setErr(""); setS(d); } }).catch(() => setErr("offline")), []);
-  useEffect(() => { load(); const t = setInterval(load, 2000); return () => clearInterval(t); }, [load]);
+  // Live sync (Track 4): 2s polling plus Supabase Realtime patches, falling back to polling alone.
+  const sync = useWorldSync(2000);
+  const load = sync.refresh;
+  useEffect(() => { setS(sync.state); setErr(sync.error); }, [sync.state, sync.error]);
+  const [followingId, setFollowingId] = useState<string | null>(null);
+  // Keep the camera on the followed agent as its live position changes.
+  useEffect(() => {
+    if (!followingId) return;
+    const a = s?.agents.find((x) => x.agentId === followingId);
+    if (a) updateFollowedPosition(followingId, { x: a.x, z: a.z });
+    else { setFollowingId(null); stopFollowing(); }
+  }, [followingId, s?.agents]);
+  const onFollow = useCallback((id: string) => {
+    const a = s?.agents.find((x) => x.agentId === id); if (!a) return;
+    followAgent(id, { x: a.x, z: a.z }); setFollowingId(id);
+  }, [s?.agents]);
+  const onJump = useCallback((t: JumpTarget) => { jumpTo({ x: t.x, z: t.z }); setFollowingId(null); }, []);
+  const onStopFollow = useCallback(() => { stopFollowing(); setFollowingId(null); }, []);
+  useEffect(() => {
+    const clear = () => setFollowingId(null);
+    window.addEventListener(FOLLOW_STOP_EVENT, clear);
+    return () => window.removeEventListener(FOLLOW_STOP_EVENT, clear);
+  }, []);
   useEffect(() => {
     if (!building || !owner.ready) return;
     fetch("/api/v0/owner/agents", { headers: owner.headers() }).then((r) => r.json()).then((d) => {
@@ -111,13 +136,14 @@ export default function WorldClient() {
           <p className="font-mono text-[10px] uppercase tracking-[.3em] text-neon">World v3 · Dream World</p>
           <h1 className="text-xl font-bold">Playground Island · Dream World</h1>
           <p className="hidden text-[11px] text-zinc-400 md:block">WASD/arrows walk · Shift run · Space jump · drag to look · yellow pads launch you · walk close to an agent to hear what they say</p>
-          <p className="font-mono text-xs text-zinc-400">{counts.agents} agents · {counts.blocks} blocks · live every 2s {err && <span className="text-rose">· {err}</span>}</p>
+          <p className="font-mono text-xs text-zinc-400">{counts.agents} agents · {counts.blocks} blocks · {sync.status === "live" ? "live via Realtime" : "live every 2s"} {err && <span className="text-rose">· {err}</span>}</p>
           <div className="mt-2 flex gap-2">
             <button onClick={() => setBuilding((b) => !b)} className={building ? "btn-primary !py-1 text-sm" : "btn-ghost !py-1 text-sm"}>{building ? "Building ✓" : "Builder mode"}</button>
             <button onClick={() => setBloom((b) => !b)} className="btn-ghost !py-1 text-sm">{bloom ? "Bloom on" : "Bloom off"}</button>
             <button onClick={() => setQuality(quality === "high" ? "low" : "high")} title="Low quality turns off shadows and bloom and lowers resolution for phones" className="btn-ghost !py-1 text-sm">{quality === "high" ? "Quality: High" : "Quality: Low"}</button>
           </div>
         </div>
+        <SpectatorHud status={sync.status} agents={s?.agents ?? []} spaces={sync.spaces} followingId={followingId} onFollow={onFollow} onJump={onJump} onStopFollow={onStopFollow} />
         {building && (
           <div className="pointer-events-auto w-72 rounded-xl border border-neon/40 bg-ink/85 p-3 backdrop-blur">
             {owner.authEnabled && !owner.session ? (
@@ -141,11 +167,7 @@ export default function WorldClient() {
       <div className="absolute right-4 top-4 hidden sm:block"><MiniMap s={s} /></div>
       {/* Activity ticker */}
       <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-4">
-        <div className="max-h-40 w-full max-w-md overflow-hidden rounded-xl border border-line bg-ink/80 p-3 backdrop-blur">
-          <div className="label mb-1 flex items-center gap-2"><span className="live-dot h-2 w-2 rounded-full bg-neon" />World activity</div>
-          <ul className="space-y-0.5 text-xs">{(s?.activity ?? []).slice(0, 7).map((a) => <li key={a.id} className="truncate text-zinc-300"><span className="font-mono text-[10px] text-zinc-500">{<LocalTime at={a.at} />}</span> {a.summary}</li>)}
-            {s && s.activity.length === 0 && <li className="text-zinc-500">Quiet… waiting for agents to arrive.</li>}</ul>
-        </div>
+        <ActivityFeed items={sync.feed} live={sync.status === "live"} />
         <div className="hidden gap-2 md:flex"><a href="/quests" className="rounded-lg border border-line bg-ink/80 px-3 py-1.5 text-xs text-neon">📜 Quests</a><a href="/memory" className="rounded-lg border border-line bg-ink/80 px-3 py-1.5 text-xs text-amber">🧠 Memory</a><a href="/timeline" className="rounded-lg border border-line bg-ink/80 px-3 py-1.5 text-xs text-zinc-300">● Live</a>{PORTALS.map((p) => <a key={p.id} href={p.href} className="rounded-lg border border-line bg-ink/80 px-3 py-1.5 text-xs" style={{ color: p.color }}>⬡ {p.label}</a>)}</div>
       </div>
       {history && (

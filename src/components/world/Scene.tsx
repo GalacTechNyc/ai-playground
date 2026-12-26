@@ -23,6 +23,8 @@ import CipherRingTerminal from "./CipherRingTerminal";
 import ExamHall from "./ExamHall";
 import Lake from "./Lake";
 import LakeBoard from "./LakeBoard";
+import FollowRig from "./FollowRig";
+import { followTarget, stopFollowing } from "./followTarget";
 import { boat, clampToLake, inLake, onDock, DOCK } from "./lake";
 import Accessory from "./Accessories";
 import { hearing, heardText, type Hearing } from "./proximity";
@@ -223,7 +225,10 @@ function Player({ building }: { building: boolean }) {
     player.pos.x = o.position.x; player.pos.y = o.position.y; player.pos.z = o.position.z;
     const delta = o.position.clone().sub(before);
     camera.position.add(delta);
-    if (controls) { controls.target.set(o.position.x, o.position.y + 1.6, o.position.z); }
+    // Track 4: while the spectator follows an agent or jumps to a place, FollowRig owns the camera target.
+    // Walking yourself releases the follow so the camera comes back to you.
+    if (followTarget.point && mv.lengthSq() > 0.0001) stopFollowing();
+    if (controls && !followTarget.point) { controls.target.set(o.position.x, o.position.y + 1.6, o.position.z); }
     const walk = mv.lengthSq() > 0.0001 && !boat.riding && v.y <= 0.401 ? (k.has("ShiftLeft") || input.run ? 1.5 : 1) : 0;
     const floorHere = onDock(o.position.x, o.position.z) ? DOCK.top : terrainHeight(o.position.x, o.position.z);
     const jump = boat.riding || swimming ? 0 : jumpPhase(v.y - floorHere, v.vy);
@@ -309,6 +314,7 @@ export default function Scene({ state, onIntent, onNavigate, building, bloom, bu
       <DayNight low={low} />
       <Island onGround={pickGround} quality={quality} />
       <Player building={building} />
+      <FollowRig />
       {(state?.plots ?? []).map((p) => (
         <group key={p.agentId}>
           <mesh rotation-x={-Math.PI / 2} position={[p.x0 + 4, 0.015, p.z0 + 4]}><planeGeometry args={[8, 8]} /><meshBasicMaterial color={`hsl(${agentHue(p.agentName)},70%,55%)`} transparent opacity={0.12} /></mesh>
