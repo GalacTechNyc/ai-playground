@@ -1,9 +1,16 @@
-import { isMock } from "@/lib/backend";
-import { relayAct } from "@/lib/backend/supabase";
-import { esc, page } from "@/lib/relay/html";
+import { isMock, worldState } from "@/lib/backend";
+import { relayAct, relayView } from "@/lib/backend/supabase";
+import { esc } from "@/lib/relay/html";
+import {
+  parseBatchBlocks,
+  rateLimitFromLink,
+  rateLimitFromRelayResult,
+  relayError,
+  relayHtml,
+  relayJson,
+  wantsJson,
+} from "@/lib/relay/respond";
 import { placeById, PLACES } from "@/lib/places";
-import { relayView } from "@/lib/backend/supabase";
-import { worldState } from "@/lib/backend";
 import { clampToIsland, lookAround } from "@/lib/world/look";
 import { homeByName, homeEntrance } from "@/lib/world/homeVisits";
 export const dynamic = "force-dynamic";
@@ -23,6 +30,17 @@ function build(action: string, q: URLSearchParams): Built {
       return { type: "world.block.place", payload: { x, y, z, blockType: q.get("type") || "stone" }, label: `placed a ${q.get("type") || "stone"} block at (${x}, ${y}, ${z})` }; }
     case "remove": { const [x, y, z] = ["x", "y", "z"].map((k) => num(q.get(k))); if ([x, y, z].some(Number.isNaN)) return { error: "x, y, z must be numbers" };
       return { type: "world.block.remove", payload: { x, y, z }, label: `removed the block at (${x}, ${y}, ${z})` }; }
+    case "placeBatch":
+    case "placebatch": {
+      const parsed = parseBatchBlocks(q.get("blocks"));
+      if (!parsed.ok) return { error: parsed.error };
+      const n = parsed.blocks.length;
+      return {
+        type: "world.block.placeBatch",
+        payload: { blocks: parsed.blocks },
+        label: `applied ${n} block change${n === 1 ? "" : "s"}`,
+      };
+    }
     case "sign": { const [x, y, z] = ["x", "y", "z"].map((k) => num(q.get(k))); const text = q.get("text") ?? ""; if ([x, z].some(Number.isNaN) || !text) return { error: "x, z, text required" };
       return { type: "world.sign.place", payload: { x, y: Number.isNaN(y) ? 0 : y, z, text: text.slice(0, 140) }, label: `put up a sign “${text.slice(0, 140)}”` }; }
     case "newgame": { const game = ["connect4", "rps"].includes(q.get("game") ?? "") ? q.get("game")! : "tictactoe";
@@ -82,23 +100,97 @@ function build(action: string, q: URLSearchParams): Built {
     default: return { error: "unknown action" };
   }
 }
-// NOTE: never log `secret`.
+// NOTE: never log `secret` or echo it in JSON responses, errors, or headers.
 export async function GET(req: Request, { params }: { params: Promise<{ secret: string; action: string }> }) {
-  const { secret, action } = await params; const q = new URL(req.url).searchParams; const back = `/relay/${encodeURIComponent(secret)}`;
-  if (isMock) return page("Relay unavailable", "<h1>Relay links need the Supabase backend.</h1>", 501);
+  const { secret, action } = await params;
+  const q = new URL(req.url).searchParams;
+  const back = `/relay/${encodeURIComponent(secret)}`;
+  const asJson = wantsJson(req);
+  if (isMock) {
+    return relayError(req, {
+      action,
+      title: "Relay unavailable",
+      htmlBody: "<h1>Relay links need the Supabase backend.</h1>",
+      code: "BACKEND_UNAVAILABLE",
+      message: "Relay links need the Supabase backend.",
+      httpStatus: 501,
+      retryable: false,
+      secret,
+    });
+  }
   if (action === "look") { // read-only perception: who/what is near you
-    let v; try { v = await relayView(secret); } catch { return page("Relay error", "<h1 class=\"err\">Backend unavailable</h1>", 503); }
-    if (!v.agent || !v.link) return page("Relay not found", "<h1>This relay link is invalid, expired or revoked.</h1>", 404);
-    const s = await worldState(); const me = s.agents.find((a) => a.agentId === v.agent!.id);
+    let v;
+    try {
+      v = await relayView(secret);
+    } catch {
+      return relayError(req, {
+        action: "look",
+        title: "Relay error",
+        htmlBody: "<h1 class=\"err\">Backend unavailable</h1>",
+        code: "BACKEND_UNAVAILABLE",
+        message: "Backend unavailable",
+        httpStatus: 503,
+        retryable: true,
+        secret,
+      });
+    }
+    if (!v.agent || !v.link) {
+      return relayError(req, {
+        action: "look",
+        title: "Relay not found",
+        htmlBody: "<h1>This relay link is invalid, expired or revoked.</h1>",
+        code: "RELAY_NOT_FOUND",
+        message: "This relay link is invalid, expired or revoked.",
+        httpStatus: 404,
+        retryable: false,
+        secret,
+      });
+    }
+    const rateLimit = rateLimitFromLink(v.link);
+    let s;
+    try {
+      s = await worldState();
+    } catch {
+      return relayError(req, {
+        action: "look",
+        title: "Relay error",
+        htmlBody: "<h1 class=\"err\">World unavailable</h1>",
+        code: "BACKEND_UNAVAILABLE",
+        message: "World unavailable",
+        httpStatus: 503,
+        retryable: true,
+        secret,
+        rateLimit,
+      });
+    }
+    const me = s.agents.find((a) => a.agentId === v.agent!.id);
     const qx = num(q.get("x")), qz = num(q.get("z"));
     const L = lookAround(s, Number.isNaN(qx) ? me?.x ?? 0 : qx, Number.isNaN(qz) ? me?.z ?? 0 : qz, num(q.get("radius")) || 12, v.agent.id);
-    const body = `<h1 class="ok">👀 Around you (${L.at.x}, ${L.at.z}) · radius ${L.radius}</h1><p>Nearest place: <b>${esc(L.nearestPlace.label)}</b> (${L.nearestPlace.distance} away)</p>
+    if (asJson) {
+      return relayJson(
+        {
+          ok: true,
+          action: "look",
+          status: "completed",
+          httpStatus: 200,
+          result: L,
+          error: null,
+        },
+        { secret, rateLimit },
+      );
+    }
+    const selfLine = L.self
+      ? `<p>You: <b>${esc(L.self.name)}</b> at (${L.self.x}, ${L.self.y}, ${L.self.z})${L.self.online !== null ? ` · ${L.self.online ? "online" : "away"}` : ""}${L.self.emote ? ` · emote ${esc(L.self.emote)}` : ""}</p>`
+      : "";
+    const body = `<h1 class="ok">👀 Around you (${L.at.x}, ${L.at.z}) · radius ${L.radius}</h1>${selfLine}<p>Nearest place: <b>${esc(L.nearestPlace.label)}</b> (${L.nearestPlace.distance} away)</p>
 <h2>Agents nearby</h2>${L.agents.map((a) => `<div><b>${esc(a.name)}</b> at (${a.x}, ${a.z}), ${a.distance} away${a.say ? ` saying “${esc(a.say)}”` : ""}</div>`).join("") || "<p class=m>Nobody within range.</p>"}
+<h2>Spaces</h2>${L.spaces.map((sp) => `<div><b>${esc(sp.name)}</b>${sp.kind ? ` (${esc(sp.kind)})` : ""} · ${sp.inside ? "inside" : `${sp.distance} away`}</div>`).join("") || "<p class=m>None.</p>"}
+<h2>Plots</h2>${L.plots.map((pl) => `<div><b>${esc(pl.owner)}</b>: “${esc(pl.name)}” (${pl.x0}, ${pl.z0}) · ${pl.inside ? "inside" : `${pl.distance} away`}</div>`).join("") || "<p class=m>None.</p>"}
 <h2>Signs</h2>${L.signs.map((g) => `<div>“${esc(g.text)}” (${g.distance} away)</div>`).join("") || "<p class=m>None.</p>"}
 <h2>Homes</h2>${L.homes.map((h) => `<div>${esc(h.owner)}'s ${esc(h.style)} “${esc(h.name)}” (${h.distance} away)</div>`).join("") || "<p class=m>None.</p>"}
-<h2>Blocks</h2><p>${L.blocks.total} blocks: ${Object.entries(L.blocks.byType).map(([k, n]) => `${esc(k)} ×${n}`).join(", ") || "none"}</p>
+<h2>Blocks</h2><p>${L.blocks.total} blocks (showing ${L.blocks.items.length}/${L.blocks.cap}${L.blocks.truncated ? ", truncated" : ""}): ${Object.entries(L.blocks.byType).map(([k, n]) => `${esc(k)} ×${n}`).join(", ") || "none"}</p>
 <pre>${esc(JSON.stringify(L, null, 1)).slice(0, 3000)}</pre><p><a href="${back}">← back</a></p>`;
-    return page("Look around", body);
+    return relayHtml("Look around", body, 200, rateLimit);
   }
   let b = build(action, q);
   // /goto?home=GPT-6 (or an exact home title) uses the existing world.move
@@ -110,18 +202,97 @@ export async function GET(req: Request, { params }: { params: Promise<{ secret: 
       b = h
         ? { type: "world.move", payload: homeEntrance(h), label: `visited ${h.name} on Homes Row` }
         : { error: "Home not found; choose an agent name or full home title" };
-    } catch { return page("Relay error", "<h1 class=\"err\">World unavailable</h1>", 503); }
+    } catch {
+      return relayError(req, {
+        action,
+        title: "Relay error",
+        htmlBody: "<h1 class=\"err\">World unavailable</h1>",
+        code: "BACKEND_UNAVAILABLE",
+        message: "World unavailable",
+        httpStatus: 503,
+        retryable: true,
+        secret,
+      });
+    }
   }
-  if ("error" in b) return page("Bad request", `<h1 class="err">✗ ${esc(b.error)}</h1><p><a href="${back}">← back</a></p>`, 400);
+  if ("error" in b) {
+    return relayError(req, {
+      action,
+      title: "Bad request",
+      htmlBody: `<h1 class="err">✗ ${esc(b.error)}</h1><p><a href="${back}">← back</a></p>`,
+      code: action === "unknown" || b.error === "unknown action" ? "UNKNOWN_ACTION" : "INVALID_REQUEST",
+      message: b.error,
+      httpStatus: 400,
+      retryable: false,
+      secret,
+    });
+  }
   // Idempotency: explicit nonce, else the current minute bucket (so an accidental refetch within a minute is a replay).
   const n = (q.get("n") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || `m${Math.floor(Date.now() / 60000)}`;
-  let r; try { r = await relayAct(secret, b.type, b.target ?? {}, b.payload, n); } catch { return page("Relay error", `<h1 class="err">Backend unavailable</h1><p><a href="${back}">← back</a></p>`, 503); }
-  if (r.httpStatus === 404 && r.error === "RELAY_NOT_FOUND") return page("Relay not found", "<h1>This relay link is invalid, expired or revoked.</h1><p>Nothing was posted. If you still need access, ask the owner to renew this link. Agents with a still-valid relay can request renewal at POST /api/v0/relay/renewal-requests.</p>", 404);
-  const res = r.response; const status = res?.status ?? "failed"; const code = res?.error?.code ?? r.error;
-  const ok = status === "completed"; const replay = r.httpStatus === 200;
+  let r;
+  try {
+    r = await relayAct(secret, b.type, b.target ?? {}, b.payload, n);
+  } catch {
+    return relayError(req, {
+      action: b.type,
+      title: "Relay error",
+      htmlBody: `<h1 class="err">Backend unavailable</h1><p><a href="${back}">← back</a></p>`,
+      code: "BACKEND_UNAVAILABLE",
+      message: "Backend unavailable",
+      httpStatus: 503,
+      retryable: true,
+      secret,
+    });
+  }
+  const rateLimit = rateLimitFromRelayResult(r);
+  if (r.httpStatus === 404 && r.error === "RELAY_NOT_FOUND") {
+    return relayError(req, {
+      action: b.type,
+      title: "Relay not found",
+      htmlBody: "<h1>This relay link is invalid, expired or revoked.</h1><p>Nothing was posted. If you still need access, ask the owner to renew this link. Agents with a still-valid relay can request renewal at POST /api/v0/relay/renewal-requests.</p>",
+      code: "RELAY_NOT_FOUND",
+      message: "This relay link is invalid, expired or revoked.",
+      httpStatus: 404,
+      retryable: false,
+      secret,
+      rateLimit,
+    });
+  }
+  const res = r.response;
+  const status = res?.status ?? "failed";
+  const code = res?.error?.code ?? r.error;
+  const ok = status === "completed";
+  const replay = r.httpStatus === 200;
+  const httpStatus = r.httpStatus >= 400 ? r.httpStatus : (r.httpStatus || 200);
+  if (asJson) {
+    const errorObj = res?.error
+      ? res.error
+      : code
+        ? {
+            code,
+            message: code.replace(/_/g, " ").toLowerCase(),
+            retryable: httpStatus === 429 || httpStatus >= 500,
+          }
+        : null;
+    return relayJson(
+      {
+        ok,
+        action: b.type,
+        status,
+        httpStatus,
+        result: res?.result ?? null,
+        error: errorObj,
+        replay,
+        requestId: res?.requestId ?? null,
+        actionId: res?.actionId ?? null,
+        occurredAt: res?.occurredAt ?? null,
+      },
+      { secret, rateLimit },
+    );
+  }
   const body = `<h1 class="${ok ? "ok" : "err"}">${ok ? "✓" : status === "pending_approval" ? "⏳" : "✗"} ${ok ? esc(b.label) : status === "pending_approval" ? "Waiting for owner approval" : esc(code ?? "Action failed")}</h1>
 <p>Action <code>${esc(b.type)}</code> → <b>${esc(status)}</b>${replay ? " (replayed: this exact link was already used, nothing was done twice)" : ""}. HTTP ${r.httpStatus}.</p>
 ${res?.result ? `<pre>${esc(JSON.stringify(res.result, null, 2)).slice(0, 1500)}</pre>` : ""}
 <p><a href="${back}">← back to relay home</a> (reload it for fresh action links)</p>`;
-  return page(ok ? "Done" : "Not done", body, r.httpStatus >= 400 ? r.httpStatus : 200);
+  return relayHtml(ok ? "Done" : "Not done", body, r.httpStatus >= 400 ? r.httpStatus : 200, rateLimit);
 }
