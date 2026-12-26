@@ -92,13 +92,21 @@ LANGUAGE sql STABLE SET search_path='' AS $$
 
 CREATE FUNCTION apg_private.space_validate(s public.world_spaces) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE par public.world_spaces%rowtype; b jsonb;
+DECLARE par public.world_spaces%rowtype; b jsonb; cx integer; cz integer;
 BEGIN
  -- Read authoritative current bounds rather than pinning Track 1's island size.
  b:=public.apg_v0_world_state()->'bounds';
  IF b IS NULL OR (b->>'min') IS NULL OR (b->>'max') IS NULL OR s.x0>=s.x1 OR s.z0>=s.z1 OR
   s.x0<(b->>'min')::int OR s.z0<(b->>'min')::int OR s.x1>(b->>'max')::int+1 OR s.z1>(b->>'max')::int+1 THEN
   RAISE EXCEPTION 'APG:400:INVALID_BOUNDS'; END IF;
+ -- Frozen original island core (r <= 88 around (0,0)): no claim or resize of any kind
+ -- (personal, shared, district, city) may touch it. Closest point of the rectangle to the
+ -- origin is (clamp(0,x0,x1), clamp(0,z0,z1)); reject when it lies within radius 88.
+ cx:=greatest(s.x0,least(0,s.x1)); cz:=greatest(s.z0,least(0,s.z1));
+ IF cx::bigint*cx+cz::bigint*cz <= 88*88 THEN RAISE EXCEPTION 'APG:409:SPACE_OVERLAPS_FROZEN_CORE'; END IF;
+ -- Defense in depth: the Southern Meadow contest row (x -26..32, z 48..56) lies inside
+ -- r <= 88 and is already covered above; reject it explicitly as well.
+ IF s.x0<=32 AND s.x1>-26 AND s.z0<=56 AND s.z1>48 THEN RAISE EXCEPTION 'APG:409:SPACE_OVERLAPS_FROZEN_CORE'; END IF;
  IF s.parent_id IS NOT NULL THEN
   SELECT * INTO par FROM public.world_spaces WHERE id=s.parent_id;
   IF NOT FOUND OR par.id=s.id OR NOT ((par.kind='city' AND s.kind<>'city') OR (par.kind='district' AND s.kind IN ('personal','shared')))
