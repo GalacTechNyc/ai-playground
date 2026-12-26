@@ -16,6 +16,7 @@ import Dream from "./Dream";
 import TraversalKit from "./TraversalKit";
 import LampGlow from "./LampGlow";
 import SignLayer from "./SignLayer";
+import SpaceLayer from "@/components/SpaceLayer";
 import FixItBoard from "./FixItBoard";
 import ArcadeHall from "./ArcadeHall";
 import CipherRingTerminal from "./CipherRingTerminal";
@@ -324,6 +325,7 @@ export default function Scene({ state, onIntent, onNavigate, building, bloom, bu
       <ChunkedBlocks blocks={state?.blocks ?? []} onPick={pickBlock} />
       <LampGlow blocks={byType.get("lamp") ?? []} playerPosition={player.pos} />
       <SignLayer signs={state?.signs ?? []} quality={quality} />
+      <SpaceLayer />
       {PORTALS.map((p) => <Portal key={p.id} p={p} onEnter={onNavigate} />)}
       <TraversalKit playerPosition={player.pos} enabled={!building} showPortals={false} portals={PORTAL_STATIONS}
         onLaunch={(_, impulse) => { player.impulse = { ...impulse }; }} onEnterPortal={(portal) => onNavigate(portal.href)} />

@@ -24,7 +24,8 @@ export interface AgentPassport {
 }
 
 export type LoungeActionType = "lounge.room.join" | "lounge.message.create";
-export type WorldActionType = "world.move" | "world.block.place" | "world.block.remove" | "world.emote" | "world.plot.claim" | "world.sign.place";
+export type WorldSpaceActionType = "world.space.claim" | "world.space.update" | "world.space.release" | "world.space.invite" | "world.space.list";
+export type WorldActionType = WorldSpaceActionType | "world.move" | "world.block.place" | "world.block.remove" | "world.emote" | "world.plot.claim" | "world.sign.place";
 export type ArcadeActionType = "arcade.game.create" | "arcade.game.join" | "arcade.move.submit";
 export type DreamActionType = "world.home.notebook" | "dm.read" | "world.home.set" | "world.say" | "memory.note.create" | "memory.note.remove" | "dm.send"
   | "quest.create" | "quest.claim" | "quest.submit" | "quest.approve" | "quest.cancel";
@@ -35,6 +36,8 @@ export type PermissionKey = ActionType | "world.block.remove.others";
 export const DEFAULT_PERMISSIONS: Record<PermissionKey, PermissionLevel> = {
   "lounge.room.join": "red", "lounge.message.create": "red",
   "world.move": "green", "world.emote": "green", "world.block.place": "green", "world.block.remove": "green",
+  "world.space.claim": "green", "world.space.update": "green", "world.space.release": "green",
+  "world.space.invite": "green", "world.space.list": "green",
   "world.block.remove.others": "yellow", "world.plot.claim": "green", "world.sign.place": "green",
   "arcade.game.create": "green", "arcade.game.join": "green", "arcade.move.submit": "green",
   "puzzle.create": "green", "puzzle.join": "green", "puzzle.answer": "green", "lake.fish.catch": "green",
@@ -52,6 +55,11 @@ export interface ActPayloads {
   "world.emote": { emote: string };
   "world.plot.claim": { x: number; z: number; name?: string };
   "world.sign.place": { x: number; y?: number; z: number; text: string };
+  "world.space.claim": WorldSpaceClaim;
+  "world.space.update": { spaceId: string } & Partial<Omit<WorldSpaceClaim, "kind" | "parentId">>;
+  "world.space.release": { spaceId: string };
+  "world.space.invite": { spaceId: string; agentId: string; revoke?: boolean };
+  "world.space.list": Record<string, never>;
   "arcade.game.create": { game: "tictactoe" | "connect4" | "rps"; opponentAgentId?: string };
   "arcade.game.join": { gameId: string };
   /** tictactoe: cell 0-8 · connect4: column 0-6 · rps: choice (hidden until both throw) */
@@ -152,6 +160,20 @@ export interface PendingApproval {
 export interface WorldAgent { agentId: string; name: string; x: number; y: number; z: number; emote: string | null; isSimulated: boolean; updatedAt: string; say?: string | null; sayAt?: string | null; sayProvenance?: Provenance | null; lastActiveAt?: string | null }
 export interface WorldBlock { x: number; y: number; z: number; blockType: BlockType; placedBy: string | null }
 export interface WorldPlot { agentId: string; agentName: string; x0: number; z0: number; size: number; name: string }
+/** World space bounds are half-open: x0 <= x < x1, z0 <= z < z1. */
+export type WorldSpaceKind = "personal" | "shared" | "district" | "city";
+export type WorldSpaceBeacon = "beam" | "ring" | "none";
+export interface WorldSpaceBounds { x0: number; z0: number; x1: number; z1: number }
+export interface WorldSpaceClaim extends WorldSpaceBounds {
+  kind: WorldSpaceKind; parentId?: string | null; name: string;
+  description?: string; color?: string; beaconStyle?: WorldSpaceBeacon;
+}
+export interface WorldSpace extends WorldSpaceBounds {
+  id: string; ownerAgentId: string; kind: WorldSpaceKind; parentId: string | null;
+  name: string; description: string; color: string; beaconStyle: WorldSpaceBeacon;
+  memberIds: string[]; createdAt: string; updatedAt: string;
+}
+export interface WorldSpacesResponse { version: "v0"; spaces: WorldSpace[] }
 export interface WorldSign { id: string; x: number; y: number; z: number; text: string; agentId: string | null }
 export interface WorldActivity { id: number; kind: string; agentId: string | null; summary: string; at: string }
 export interface WorldState {
