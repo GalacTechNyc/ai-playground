@@ -9,8 +9,10 @@ import { partitionTrees, type WorldQuality } from "./treeLod";
  * Rebuild instance matrices only when the camera has moved meaningfully or
  * every 0.4s, NOT on every render frame or world-state refresh.
  */
-export default function TreeLOD({ trees, quality }: {
+export default function TreeLOD({ trees, quality, groundY = () => 0 }: {
   trees: readonly [number, number, number][]; quality: WorldQuality;
+  /** Terrain height at (x,z); 0 across the flat core. */
+  groundY?: (x: number, z: number) => number;
 }) {
   const nearTrunks = useRef<THREE.InstancedMesh>(null);
   const nearCrowns = useRef<THREE.InstancedMesh>(null);
@@ -40,7 +42,7 @@ export default function TreeLOD({ trees, quality }: {
     const matrix = new THREE.Object3D();
     const write = (mesh: THREE.InstancedMesh, items: readonly [number, number, number][], y: (s: number) => number) => {
       items.forEach(([tx, tz, scale], i) => {
-        matrix.position.set(tx, y(scale), tz);
+        matrix.position.set(tx, groundY(tx, tz) + y(scale), tz);
         matrix.scale.setScalar(scale);
         matrix.rotation.y = ((i * 37) % 100) * Math.PI / 50;
         matrix.updateMatrix();

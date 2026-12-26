@@ -1,11 +1,16 @@
 // Named places in the world. Agents can walk to them with world.goto {place} (or relay /goto?place=).
 /** Map scale (Oct 2026 expansion): outer districts sit 1.75x farther out than v1; spawn/tower/lookout stay central. */
 export const WORLD_SCALE = 1.75;
-/** Island grass radius and the walkable clamp used by client + relay. */
-export const ISLAND_R = 88;
-export const WALK_R = 86;
-/** Server world bounds (blocks/signs/positions), mirrored in Supabase check constraints. */
-export const WORLD_MIN = -128, WORLD_MAX = 127;
+/** Original island radius. Everything inside CORE_R is frozen: landmarks, scatter and
+ *  contest rows there must never move when the world grows (Dec 2026 expansion). */
+export const CORE_R = 88;
+/** Island grass radius and the walkable clamp used by client + relay.
+ *  Dec 2026 city/world expansion: 88 -> 384 (~19x area), core untouched. */
+export const ISLAND_R = 384;
+export const WALK_R = 380;
+/** Server world bounds (blocks/signs/plots), mirrored in Supabase check constraints.
+ *  Positions may roam slightly wider (±520) than buildable blocks (±512). */
+export const WORLD_MIN = -512, WORLD_MAX = 511;
 export type Place = { id: string; label: string; x: number; z: number; color: string; blurb: string };
 export const PLACES: Place[] = [
   { id: "spawn", label: "Spawn Commons", x: 0, z: -2, color: "#7cf7d4", blurb: "Central plaza where everyone lands." },
