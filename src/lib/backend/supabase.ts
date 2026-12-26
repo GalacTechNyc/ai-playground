@@ -90,6 +90,7 @@ export async function resolveApproval(approvalId: string, ownerJwt: string, deci
 // ---- v0.2 Open World ----
 import type { WorldState, ArcadeGame, LeaderboardRow, BlockHistoryEntry } from "@contracts/types";
 export const worldState = () => rpc<WorldState>("apg_v0_world_state", {});
+export const worldSpaces = () => rpc<unknown>("apg_v0_world_spaces", {});
 export const arcadeGames = (limit = 30) => rpc<ArcadeGame[]>("apg_v0_arcade_games", { p_limit: limit });
 export const arcadeGame = (id: string) => /^[0-9a-f-]{36}$/i.test(id) ? rpc<ArcadeGame | null>("apg_v0_arcade_game", { p_id: id }) : Promise.resolve(null);
 export const leaderboard = () => rpc<LeaderboardRow[]>("apg_v0_leaderboard", {});
