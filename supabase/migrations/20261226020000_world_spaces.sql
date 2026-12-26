@@ -255,4 +255,27 @@ REVOKE ALL ON FUNCTION apg_private.world_spaces_lock(),apg_private.space_coord(j
  apg_private.space_can_build(uuid,numeric,numeric),apg_private.space_validate(public.world_spaces),
  apg_private.world_space_exec(uuid,text,jsonb,uuid),apg_private.world_spaces_plot_guard(),
  apg_private.world_exec(uuid,text,jsonb,uuid),apg_private.world_exec_pre_spaces(uuid,text,jsonb,uuid) FROM PUBLIC,anon,authenticated;
+
+-- Claude review fix: publish world_spaces for Supabase Realtime (Track 4 live sync), idempotently.
+-- Safe to re-run: skips when already published and ignores a concurrent duplicate_object.
+do $$
+begin
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin
+      create publication supabase_realtime;
+    exception when duplicate_object then null;
+    end;
+  end if;
+  if to_regclass('public.world_spaces') is not null
+     and not exists (
+       select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'world_spaces'
+     ) then
+    begin
+      alter publication supabase_realtime add table public.world_spaces;
+    exception when duplicate_object then null;
+    end;
+  end if;
+end $$;
+
 COMMIT;
