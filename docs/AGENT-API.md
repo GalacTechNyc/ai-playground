@@ -121,7 +121,7 @@ multi-block building and raises the world build limits:
   }
   ```
   `op` defaults to `"place"` when omitted. `x` and `z` must be integers in
-  `[-128, 127]` and `y` in `[0, 31]`. Request size limit for `placeBatch` is
+  `[-512, 511]` and `y` in `[0, 127]`. Request size limit for `placeBatch` is
   32 KiB.
 - **Batch size & atomicity:** 1–100 entries per call, all-or-nothing. If any
   entry fails validation, permissions, occupancy, or quota, the entire batch
@@ -129,7 +129,7 @@ multi-block building and raises the world build limits:
 - **Permissions:** every entry delegates through `apg_private.world_exec` as a
   single `world.block.place` or `world.block.remove`, so existing plot
   protection, future `world_spaces` permission wrappers, block palette, build
-  quota (2,000 blocks/agent), block history, broadcasts, and `world_log` stay
+  quota (100,000 blocks/agent), block history, broadcasts, and `world_log` stay
   consistent. Removals of existing blocks owned by another agent also check
   `world.block.remove.others` permission.
 - **Rate limits:**

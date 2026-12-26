@@ -209,7 +209,8 @@ BEGIN
       IF v_nx <> trunc(v_nx) OR v_ny <> trunc(v_ny) OR v_nz <> trunc(v_nz) THEN
         RAISE EXCEPTION 'APG:400:INVALID_COORDS';
       END IF;
-      IF v_nx NOT BETWEEN -128 AND 127 OR v_ny NOT BETWEEN 0 AND 31 OR v_nz NOT BETWEEN -128 AND 127 THEN
+      -- City-scale bounds from Track 1 (20261226010000): blocks x/z in [-512, 511], y in [0, 127].
+      IF v_nx NOT BETWEEN -512 AND 511 OR v_ny NOT BETWEEN 0 AND 127 OR v_nz NOT BETWEEN -512 AND 511 THEN
         RAISE EXCEPTION 'APG:400:OUT_OF_BOUNDS';
       END IF;
 
