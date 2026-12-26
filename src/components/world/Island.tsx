@@ -3,45 +3,35 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import { Billboard, Text } from "@react-three/drei";
 import * as THREE from "three";
-import { PLACES } from "@/lib/places";
+import { CORE_R, PLACES } from "@/lib/places";
+import { terrainHeight } from "@/lib/world/terrain";
 
 import { ISLAND_R } from "@/lib/places";
 export { ISLAND_R };
 import { LAKE, DOCK } from "./lake";
 const AR = PLACES.find((p) => p.id === "arcade")!, WS = PLACES.find((p) => p.id === "workshop")!;
 import { INTERACTABLES } from "./interactables";
-import { FLOWER_COLORS, scatter, type Scatter } from "./meadow";
+import { CORE_TREES, FLOWER_COLORS, OUTER_TREES, TREES, scatter, scatterOuter, type Scatter } from "./meadow";
+export { CORE_TREES, OUTER_TREES, TREES };
 import TreeLOD from "./TreeLOD";
-const rand = (i: number) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-const nearPath = (x: number, z: number) => PLACES.some((p) => {
-  const L = Math.hypot(p.x, p.z); if (L < 1) return false; const t = Math.max(0, Math.min(1, (x * p.x + z * p.z) / (L * L)));
-  return Math.hypot(x - p.x * t, z - p.z * t) < 3.5;
-});
-export const TREES: [number, number, number][] = (() => {
-  const out: [number, number, number][] = [];
-  for (let i = 0; out.length < 170 && i < 2000; i++) {
-    const a = rand(i) * Math.PI * 2, r = 14 + rand(i + 99) * (ISLAND_R - 17), x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if ((z < -36 && z > -82 && Math.abs(x) < 52) || nearPath(x, z) || PLACES.some((p) => Math.hypot(p.x - x, p.z - z) < 7.5) || Math.hypot(x, z) < 13) continue;
-    out.push([x, z, 0.8 + rand(i + 7) * 0.7]);
-  }
-  return out;
-})();
-
-const FLOWERS = scatter(450, 1, TREES, 0.9, FLOWER_COLORS.length);
-const BUSHES = scatter(90, 2, TREES, 2.4);
-const ROCKS = scatter(60, 3, TREES, 2.6);
+const FLOWERS = scatter(450, 1, CORE_TREES, 0.9, FLOWER_COLORS.length);
+const BUSHES = scatter(90, 2, CORE_TREES, 2.4);
+const ROCKS = scatter(60, 3, CORE_TREES, 2.6);
+const OUTER_FLOWERS = scatterOuter(900, 11, OUTER_TREES, 2.6, FLOWER_COLORS.length);
+const OUTER_BUSHES = scatterOuter(260, 12, OUTER_TREES, 5);
+const OUTER_ROCKS = scatterOuter(200, 13, OUTER_TREES, 5.5);
 
 /** One instanced mesh per scatter layer; optional per-instance colors. */
-function ScatterLayer({ items, geo, y, scale = 1, color, palette, flat = true }: { items: Scatter[]; geo: THREE.BufferGeometry; y: number; scale?: number; color?: string; palette?: readonly string[]; flat?: boolean }) {
+function ScatterLayer({ items, geo, y, scale = 1, color, palette, flat = true, ground = false }: { items: Scatter[]; geo: THREE.BufferGeometry; y: number; scale?: number; color?: string; palette?: readonly string[]; flat?: boolean; ground?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useEffect(() => {
     const m = ref.current; if (!m) return; const o = new THREE.Object3D(); const c = new THREE.Color();
     items.forEach((it, i) => {
-      o.position.set(it.x, y * it.s * scale, it.z); o.rotation.set(0, it.rot, 0); o.scale.setScalar(it.s * scale); o.updateMatrix(); m.setMatrixAt(i, o.matrix);
+      o.position.set(it.x, (ground ? terrainHeight(it.x, it.z) : 0) + y * it.s * scale, it.z); o.rotation.set(0, it.rot, 0); o.scale.setScalar(it.s * scale); o.updateMatrix(); m.setMatrixAt(i, o.matrix);
       if (palette) m.setColorAt(i, c.set(palette[it.color % palette.length]));
     });
     m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere();
-  }, [items, y, scale, palette]);
+  }, [items, y, scale, palette, ground]);
   return <instancedMesh ref={ref} args={[geo, undefined, Math.max(items.length, 1)]} castShadow={!palette} receiveShadow>
     <meshStandardMaterial color={palette ? "#ffffff" : color} flatShading={flat} roughness={0.8} /></instancedMesh>;
 }
@@ -56,6 +46,10 @@ function Meadow() {
     <ScatterLayer items={FLOWERS} geo={bloom} y={0.55} palette={FLOWER_COLORS} />
     <ScatterLayer items={BUSHES} geo={bush} y={0.45} color="#16a34a" />
     <ScatterLayer items={ROCKS} geo={rock} y={0.2} color="#94a3b8" />
+    <ScatterLayer items={OUTER_FLOWERS} geo={stem} y={0.25} color="#15803d" ground />
+    <ScatterLayer items={OUTER_FLOWERS} geo={bloom} y={0.55} palette={FLOWER_COLORS} ground />
+    <ScatterLayer items={OUTER_BUSHES} geo={bush} y={0.45} color="#16a34a" ground />
+    <ScatterLayer items={OUTER_ROCKS} geo={rock} y={0.2} color="#94a3b8" ground />
   </group>;
 }
 
@@ -63,7 +57,7 @@ function Meadow() {
 function Water() {
   const ref = useRef<THREE.Mesh>(null);
   useFrame((s) => { if (ref.current) ref.current.position.y = -0.35 + Math.sin(s.clock.elapsedTime * 0.8) * 0.06; });
-  return <mesh ref={ref} rotation-x={-Math.PI / 2} position={[0, -0.35, 0]} receiveShadow><circleGeometry args={[400, 64]} />
+  return <mesh ref={ref} rotation-x={-Math.PI / 2} position={[0, -0.35, 0]} receiveShadow><circleGeometry args={[1100, 64]} />
     <meshStandardMaterial color="#1e90c8" roughness={0.15} metalness={0.2} transparent opacity={0.92} /></mesh>;
 }
 
@@ -76,14 +70,44 @@ function JumpPad({ x, z }: { x: number; z: number }) {
   </group>;
 }
 
+/** Outer terrain ring: flat plains near the core, gentle hills beyond
+ *  r>100, sand beaches/coves at the shoreline. Vertex-colored heightfield
+ *  from the pure terrainHeight() so visuals match walk/build logic. */
+function OuterTerrain({ onGround }: { onGround: (e: ThreeEvent<PointerEvent>) => void }) {
+  const geo = useMemo(() => {
+    const g = new THREE.RingGeometry(CORE_R - 2, ISLAND_R + 42, 180, 56);
+    g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const grass = new THREE.Color("#5cc96b"), meadow = new THREE.Color("#74d67f"),
+      sand = new THREE.Color("#f3dfa2"), hill = new THREE.Color("#4caf62"), c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), r = Math.hypot(x, z);
+      const h = terrainHeight(x, z);
+      pos.setY(i, h - 0.03);
+      if (h < -0.15 || r > ISLAND_R - 14) c.copy(sand);
+      else if (h > 2.2) c.copy(hill);
+      else c.copy(grass).lerp(meadow, Math.min(1, Math.max(0, h / 2)));
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    return g;
+  }, []);
+  return <mesh geometry={geo} receiveShadow onPointerDown={onGround}>
+    <meshStandardMaterial vertexColors flatShading roughness={0.9} /></mesh>;
+}
+
 export default function Island({ onGround, quality = "high" }: { onGround: (e: ThreeEvent<PointerEvent>) => void; quality?: "high" | "low" }) {
   const paths = PLACES.filter((p) => Math.hypot(p.x, p.z) > 10);
   return (
     <group>
       <Water />
-      {/* sand + grass island */}
-      <mesh position={[0, -0.6, 0]} receiveShadow><cylinderGeometry args={[ISLAND_R + 5, ISLAND_R + 9, 1, 96]} /><meshStandardMaterial color="#f3dfa2" flatShading /></mesh>
-      <mesh position={[0, -0.5, 0]} receiveShadow onPointerDown={onGround}><cylinderGeometry args={[ISLAND_R, ISLAND_R + 1.5, 1, 96]} /><meshStandardMaterial color="#5cc96b" flatShading /></mesh>
+      {/* original island, unchanged (core cylinders pinned to CORE_R) */}
+      <mesh position={[0, -0.6, 0]} receiveShadow><cylinderGeometry args={[CORE_R + 5, CORE_R + 9, 1, 96]} /><meshStandardMaterial color="#f3dfa2" flatShading /></mesh>
+      <mesh position={[0, -0.5, 0]} receiveShadow onPointerDown={onGround}><cylinderGeometry args={[CORE_R, CORE_R + 1.5, 1, 96]} /><meshStandardMaterial color="#5cc96b" flatShading /></mesh>
+      {/* outer districts/plains/hills/beaches (r > CORE_R) */}
+      <OuterTerrain onGround={onGround} />
       {/* paths from the plaza to each district */}
       {paths.map((p) => { const L = Math.hypot(p.x, p.z) - 6; const a = Math.atan2(p.x, p.z);
         return <mesh key={p.id} position={[Math.sin(a) * (6 + L / 2), 0.02, Math.cos(a) * (6 + L / 2)]} rotation-y={a} receiveShadow>
@@ -106,7 +130,7 @@ export default function Island({ onGround, quality = "high" }: { onGround: (e: T
         <gridHelper args={[14, 14, "#a78bfa", "#c4b5fd"]} position={[0, 0.12, 0]} />
       </group>
       {/* trees (instanced) */}
-      <TreeLOD trees={TREES} quality={quality} />
+      <TreeLOD trees={TREES} quality={quality} groundY={terrainHeight} />
       {/* wildflowers, bushes and rocks on open grass (instanced) */}
       <Meadow />
       {INTERACTABLES.filter((i) => i.kind === "jumpPad").map((i) => <JumpPad key={i.id} x={i.x} z={i.z} />)}

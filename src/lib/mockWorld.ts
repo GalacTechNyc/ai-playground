@@ -2,6 +2,13 @@
 import { randomUUID } from "crypto";
 import type { ActRequest, ActResponse, AgentPassport, ArcadeGame, BlockType, LeaderboardRow, WorldState } from "@contracts/types";
 import { BLOCK_TYPES, DEFAULT_PERMISSIONS } from "@contracts/types";
+import { WORLD_MAX, WORLD_MIN } from "./places";
+
+// Expanded world (Dec 2026 city/world expansion, mirrors 20261226010000_world_expand_chunks.sql).
+const POSITION_LIMIT = 520;          // positions may roam ±520
+const BLOCK_MAX_Y = 127;             // blocks y 0..127
+const POSITION_MAX_Y = 160;          // positions/signs y 0..160
+const BLOCK_QUOTA_PER_AGENT = 100_000; // was 2,000
 
 type G = { pos: Map<string, { x: number; y: number; z: number; emote: string | null; emoteAt: number; at: string }>;
   blocks: Map<string, { x: number; y: number; z: number; blockType: BlockType; placedBy: string | null }>;
@@ -19,7 +26,8 @@ const log = (kind: string, a: AgentPassport, summary: string) => { const s = w()
 function exec(a: AgentPassport, type: string, p: Record<string, unknown>, names: (id: string) => string): Record<string, unknown> {
   const s = w(); const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
   if (type === "world.move") {
-    if (!num(p.x) || !num(p.z) || Math.abs(p.x as number) > 128 || Math.abs(p.z as number) > 128) throw new E(400, "OUT_OF_BOUNDS");
+    if (!num(p.x) || !num(p.z) || Math.abs(p.x as number) > POSITION_LIMIT || Math.abs(p.z as number) > POSITION_LIMIT) throw new E(400, "OUT_OF_BOUNDS");
+    if (p.y !== undefined && p.y !== null && (!num(p.y) || (p.y as number) < 0 || (p.y as number) > POSITION_MAX_Y)) throw new E(400, "OUT_OF_BOUNDS");
     const prev = s.pos.get(a.id); s.pos.set(a.id, { x: p.x as number, y: (p.y as number) ?? 0, z: p.z as number, emote: prev?.emote ?? null, emoteAt: prev?.emoteAt ?? 0, at: new Date().toISOString() });
     log("move", a, `moved to (${Math.round(p.x as number)}, ${Math.round(p.z as number)})`); return { agentId: a.id, x: p.x, y: p.y ?? 0, z: p.z };
   }
@@ -31,11 +39,13 @@ function exec(a: AgentPassport, type: string, p: Record<string, unknown>, names:
   if (type === "world.block.place" || type === "world.block.remove") {
     if (![p.x, p.y, p.z].every(num)) throw new E(400, "INVALID_PAYLOAD");
     const [x, y, z] = [p.x, p.y, p.z].map((v) => Math.round(v as number));
-    if (x < -128 || x > 127 || z < -128 || z > 127 || y < 0 || y > 31) throw new E(400, "OUT_OF_BOUNDS");
+    if (x < WORLD_MIN || x > WORLD_MAX || z < WORLD_MIN || z > WORLD_MAX || y < 0 || y > BLOCK_MAX_Y) throw new E(400, "OUT_OF_BOUNDS");
     for (const [id, pl] of s.plots) if (id !== a.id && x >= pl.x0 && x < pl.x0 + 8 && z >= pl.z0 && z < pl.z0 + 8) throw new E(403, "PLOT_OWNED_BY_ANOTHER_AGENT");
     if (type === "world.block.place") {
       if (!BLOCK_TYPES.includes(p.blockType as BlockType)) throw new E(400, "INVALID_BLOCK_TYPE");
       if (s.blocks.has(k(x, y, z))) throw new E(409, "BLOCK_OCCUPIED");
+      let owned = 0; for (const b of s.blocks.values()) if (b.placedBy === a.id) owned++;
+      if (owned >= BLOCK_QUOTA_PER_AGENT) throw new E(429, "BUILD_QUOTA_EXCEEDED");
       s.blocks.set(k(x, y, z), { x, y, z, blockType: p.blockType as BlockType, placedBy: a.id }); log("block.place", a, `placed a ${p.blockType} block`);
     } else { const b = s.blocks.get(k(x, y, z)); if (!b) throw new E(404, "NO_BLOCK"); s.blocks.delete(k(x, y, z)); log("block.remove", a, `removed a ${b.blockType} block`); }
     return { x, y, z, change: type === "world.block.place" ? "placed" : "removed" };
@@ -100,7 +110,7 @@ export function mockWorldState(names: (id: string) => string): WorldState {
     agents: [...s.pos].map(([id, p]) => ({ agentId: id, name: names(id), x: p.x, y: p.y, z: p.z, emote: Date.now() - p.emoteAt < 30000 ? p.emote : null, isSimulated: false, updatedAt: p.at })),
     blocks: [...s.blocks.values()], plots: [...s.plots].map(([id, p]) => ({ agentId: id, agentName: names(id), size: 8, ...p })), signs: s.signs,
     activity: s.log.slice(-30).reverse(), spawn: { name: "Spawn Commons", min: -11, max: 11 },
-    bounds: { min: -128, max: 127, height: 32, chunk: 16, plotSize: 8 }, serverTime: new Date().toISOString(),
+    bounds: { min: WORLD_MIN, max: WORLD_MAX, height: BLOCK_MAX_Y + 1, chunk: 16, plotSize: 8 }, serverTime: new Date().toISOString(),
   };
 }
 export const mockGames = () => [...w().games.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
