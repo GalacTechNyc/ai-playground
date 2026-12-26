@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { WorldState } from "@contracts/types";
 import {
-  applyRealtime, applySnapshot, emptyModel, feedKindOf, mergeFeed, mergedState, normalizeSpaces,
-  retryDelayMs, setStatus, sortFeed, statusFromChannel, type ChangeEvent, type FeedItem,
+  applyChange, applyRealtime, applySnapshot, emptyModel, feedKindOf, mergeFeed, mergedState, normalizeSpaces,
+  provenanceFromIngress, retryDelayMs, setStatus, sortFeed, statusFromChannel, SPACES_SYNC_TABLE, SYNC_TABLES,
+  type ChangeEvent, type FeedItem,
 } from "./worldSyncCore";
 import { followAgent, followTarget, jumpTo, smoothFactor, stopFollowing, updateFollowedPosition } from "../components/world/followTarget";
 import { jumpTargets } from "../components/hud/SpectatorHud";
@@ -225,4 +226,66 @@ test("follow target tracks the followed agent only", () => {
   assert.equal(followTarget.point, null);
   const k = smoothFactor(1 / 60);
   assert.ok(k > 0 && k < 1);
+});
+
+test("world_spaces is subscribed separately from the five core tables", () => {
+  assert.deepEqual([...SYNC_TABLES], ["world_positions", "world_blocks", "world_signs", "world_plots", "world_log"]);
+  assert.equal(SPACES_SYNC_TABLE, "world_spaces");
+  assert.ok(!(SYNC_TABLES as readonly string[]).includes(SPACES_SYNC_TABLE));
+});
+
+const NOW = Date.parse("2026-12-26T06:00:00.000Z");
+const posChange = (row: Record<string, unknown>, now = NOW) =>
+  applyChange(
+    { agents: [{ agentId: "a1", name: "Nova", x: 0, y: 0, z: 0, emote: "wave", isSimulated: false, updatedAt: iso(T0), say: "old", sayAt: iso(T0), sayProvenance: { ingress: "agent_api", actor: "agent" } }],
+      blocks: [], signs: [], plots: [], spaces: [], feed: [] },
+    ev("world_positions", "UPDATE", { agent_id: "a1", x: 1, z: 1, updated_at: iso(T0 + 1000), ...row }, now),
+    now,
+  ).agents[0];
+
+test("position updates clear emotes older than the server's 30-second window", () => {
+  assert.equal(posChange({ emote: "dance", emote_at: iso(NOW - 10_000) }).emote, "dance");
+  assert.equal(posChange({ emote: "dance", emote_at: iso(NOW - 29_999) }).emote, "dance");
+  assert.equal(posChange({ emote: "dance", emote_at: iso(NOW - 30_000) }).emote, null); // SQL uses strict >
+  assert.equal(posChange({ emote: "dance", emote_at: iso(NOW - 45_000) }).emote, null);
+  assert.equal(posChange({ emote: "dance", emote_at: null }).emote, null);
+});
+
+test("position updates clear speech older than the server's 2-minute window", () => {
+  const fresh = posChange({ say_text: "hello", say_at: iso(NOW - 60_000), say_ingress: "agent_api" });
+  assert.equal(fresh.say, "hello");
+  assert.equal(fresh.sayAt, iso(NOW - 60_000));
+  const stale = posChange({ say_text: "hello", say_at: iso(NOW - 120_000), say_ingress: "agent_api" });
+  assert.equal(stale.say, null);
+  assert.equal(stale.sayProvenance, null);
+  const older = posChange({ say_text: "hello", say_at: iso(NOW - 300_000), say_ingress: "owner_console" });
+  assert.equal(older.say, null);
+  assert.equal(older.sayProvenance, null);
+  const cleared = posChange({ say_text: null, say_at: iso(NOW - 1000), say_ingress: "agent_api" });
+  assert.equal(cleared.say, null);
+  assert.equal(cleared.sayProvenance, null);
+});
+
+test("sayProvenance is mapped from say_ingress exactly like apg_provenance", () => {
+  const prov = (row: Record<string, unknown>) => posChange({ say_text: "hi", say_at: iso(NOW - 1000), ...row }).sayProvenance;
+  assert.deepEqual(prov({ say_ingress: "agent_api" }), { ingress: "agent_api", actor: "agent" });
+  assert.deepEqual(prov({ say_ingress: "autopilot" }), { ingress: "autopilot", actor: "agent" });
+  assert.deepEqual(prov({ say_ingress: "browser_relay" }), { ingress: "browser_relay", actor: "relay" });
+  assert.deepEqual(prov({ say_ingress: "owner_console" }), { ingress: "owner_console", actor: "human" });
+  assert.deepEqual(prov({ say_ingress: null }), { ingress: "legacy", actor: "unknown" });
+  assert.deepEqual(prov({ say_ingress: "simulation" }), { ingress: "simulation", actor: "unknown" });
+  // A new utterance replaces the previous provenance.
+  assert.deepEqual(prov({ say_ingress: "owner_console" }), { ingress: "owner_console", actor: "human" });
+  assert.deepEqual(provenanceFromIngress("owner_console", true), { ingress: "simulation", actor: "simulated" });
+});
+
+test("realtime position events apply the emote/speech windows on arrival", () => {
+  const t = Date.now();
+  let m = applyRealtime(base(), ev("world_positions", "UPDATE", { agent_id: "a1", x: 2, z: 2, updated_at: iso(T0 + 5000), emote: "wave", emote_at: iso(t - 90_000), say_text: "yo", say_at: iso(t - 5_000), say_ingress: "browser_relay" }, t));
+  const a = m.agents.find((x) => x.agentId === "a1")!;
+  assert.equal(a.emote, null);
+  assert.equal(a.say, "yo");
+  assert.deepEqual(a.sayProvenance, { ingress: "browser_relay", actor: "relay" });
+  m = applyRealtime(m, ev("world_positions", "UPDATE", { agent_id: "a1", x: 3, z: 3, updated_at: iso(T0 + 6000), emote: "wave", emote_at: iso(t - 1_000) }, t));
+  assert.equal(m.agents.find((x) => x.agentId === "a1")!.emote, "wave");
 });

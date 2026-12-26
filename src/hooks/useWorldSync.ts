@@ -8,7 +8,7 @@ import type { WorldState } from "@contracts/types";
 import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase/config";
 import {
   applyRealtime, applySnapshot, emptyModel, mergedState, normalizeSpaces, retryDelayMs, setSpaces, setStatus, statusFromChannel,
-  SYNC_TABLES, type ChangeEvent, type FeedItem, type Row, type SyncStatus, type WorldSpace,
+  SPACES_SYNC_TABLE, SYNC_TABLES, type ChangeEvent, type FeedItem, type Row, type SyncStatus, type WorldSpace,
 } from "./worldSyncCore";
 
 export type { FeedItem, SyncStatus, WorldSpace } from "./worldSyncCore";
@@ -69,6 +69,7 @@ export function useWorldSync(pollMs = POLL_MS): WorldSync {
     const client = getRealtimeClient();
     if (!client) { setModel((m) => setStatus(m, "polling")); return; }
     let stopped = false; let channel: RealtimeChannel | null = null; let retry: ReturnType<typeof setTimeout> | null = null; let attempt = 0;
+    let spacesChannel: RealtimeChannel | null = null; let spacesRetry: ReturnType<typeof setTimeout> | null = null; let spacesAttempt = 0;
 
     const onChange = (table: string) => (payload: { eventType: string; new: Row; old: Row }) => {
       if (stopped) return;
@@ -98,11 +99,39 @@ export function useWorldSync(pollMs = POLL_MS): WorldSync {
         }
       });
     };
+    // world_spaces rides on a separate channel. Until Track 2's migration publishes it, this
+    // subscription may fail; that only affects spaces (which still refresh via the 15 s poll)
+    // and never the core channel's live status or retry loop.
+    const subscribeSpaces = () => {
+      if (stopped) return;
+      const ch = client
+        .channel("world-sync-spaces-" + Math.random().toString(36).slice(2))
+        .on("postgres_changes", { event: "*", schema: "public", table: SPACES_SYNC_TABLE }, onChange(SPACES_SYNC_TABLE));
+      spacesChannel = ch;
+      ch.subscribe((s) => {
+        if (stopped || spacesChannel !== ch) return;
+        if (s === "SUBSCRIBED") spacesAttempt = 0;
+        if (s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
+          if (spacesRetry) return;
+          const delay = retryDelayMs(spacesAttempt++);
+          spacesRetry = setTimeout(() => {
+            spacesRetry = null;
+            if (stopped) return;
+            const old = spacesChannel; spacesChannel = null;
+            if (old) void client.removeChannel(old);
+            subscribeSpaces();
+          }, delay);
+        }
+      });
+    };
     subscribe();
+    subscribeSpaces();
     return () => {
       stopped = true;
       if (retry) clearTimeout(retry);
       if (channel) void client.removeChannel(channel);
+      if (spacesRetry) clearTimeout(spacesRetry);
+      if (spacesChannel) void client.removeChannel(spacesChannel);
     };
   }, [load]);
 

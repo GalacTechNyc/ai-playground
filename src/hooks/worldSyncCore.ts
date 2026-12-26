@@ -1,11 +1,36 @@
 // Pure realtime-sync logic for the world viewer (Track 4). No React, no Supabase client,
 // so it can be unit-tested with node:test. The React hook lives in ./useWorldSync.ts.
-import type { WorldActivity, WorldAgent, WorldBlock, WorldPlot, WorldSign, WorldState } from "@contracts/types";
+import type { Ingress, Provenance, WorldActivity, WorldAgent, WorldBlock, WorldPlot, WorldSign, WorldState } from "@contracts/types";
 
 export type SyncStatus = "live" | "reconnecting" | "polling";
 
-/** Tables the viewer listens to. world_spaces only exists once Track 2 lands; subscribing is harmless before then. */
-export const SYNC_TABLES = ["world_positions", "world_blocks", "world_signs", "world_plots", "world_log", "world_spaces"] as const;
+/** Core tables the viewer listens to on the main Realtime channel. */
+export const SYNC_TABLES = ["world_positions", "world_blocks", "world_signs", "world_plots", "world_log"] as const;
+/** world_spaces (Track 2) gets its own channel: if it is not published yet, a failed spaces
+ *  subscription must not take the five core tables down with it. */
+export const SPACES_SYNC_TABLE = "world_spaces";
+
+/** Server windows (apg_v0_world_state): an emote shows for 30 s, speech for 2 minutes. */
+export const EMOTE_WINDOW_MS = 30_000;
+export const SAY_WINDOW_MS = 120_000;
+
+/** Mirror of public.apg_provenance(p_ingress, p_simulated), so realtime rows map say_ingress -> sayProvenance
+ *  exactly like /api/v0/world does. */
+export function provenanceFromIngress(ingress: unknown, simulated: boolean): Provenance {
+  const ing = typeof ingress === "string" ? ingress : null;
+  const actor: Provenance["actor"] = simulated ? "simulated"
+    : ing === "owner_console" ? "human"
+    : ing === "browser_relay" ? "relay"
+    : ing === "agent_api" || ing === "autopilot" ? "agent"
+    : "unknown";
+  return { ingress: (simulated ? "simulation" : ing ?? "legacy") as Ingress, actor };
+}
+
+/** True when at is strictly newer than now - window (same as the SQL "at > now() - interval"). */
+function withinWindow(at: unknown, now: number, windowMs: number): boolean {
+  const t = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(t) && t > now - windowMs;
+}
 
 export type Row = Record<string, unknown>;
 export type ChangeEvent = {
@@ -122,7 +147,7 @@ type Data = Pick<SyncModel, "agents" | "blocks" | "signs" | "plots" | "spaces" |
 const blockKey = (x: number, y: number, z: number) => `${x},${y},${z}`;
 
 /** Apply one realtime change to the data part of the model. Returns the same object if nothing changed. */
-export function applyChange(d: Data, ev: ChangeEvent): Data {
+export function applyChange(d: Data, ev: ChangeEvent, now: number = Date.now()): Data {
   const del = ev.eventType === "DELETE";
   const row = (del ? ev.old : ev.new) ?? {};
   switch (ev.table) {
@@ -137,8 +162,23 @@ export function applyChange(d: Data, ev: ChangeEvent): Data {
       // Ignore stale updates that arrive after a newer poll snapshot.
       if ((Date.parse(updatedAt) || 0) < (Date.parse(prev.updatedAt) || 0)) return d;
       const next: WorldAgent = { ...prev, x: x ?? prev.x, y: y ?? prev.y, z: z ?? prev.z, updatedAt };
-      if ("emote" in row) next.emote = str(row.emote);
-      if ("say_text" in row && row.say_text != null) { next.say = str(row.say_text); next.sayAt = str(row.say_at) ?? next.sayAt; }
+      // Match the server: an emote only shows while emote_at is within 30 s. Rows without
+      // emote_at (older schemas) keep the previous behaviour of trusting the emote column.
+      if ("emote" in row || "emote_at" in row) {
+        const fresh = !("emote_at" in row) || withinWindow(row.emote_at, now, EMOTE_WINDOW_MS);
+        next.emote = fresh ? str(row.emote) : null;
+      }
+      // Speech only shows while say_at is within 2 minutes; sayProvenance comes from say_ingress.
+      if ("say_text" in row || "say_at" in row) {
+        const fresh = row.say_text != null && (!("say_at" in row) || withinWindow(row.say_at, now, SAY_WINDOW_MS));
+        if ("say_at" in row) next.sayAt = str(row.say_at);
+        next.say = fresh ? str(row.say_text) : null;
+        if ("say_ingress" in row || !fresh) {
+          next.sayProvenance = fresh ? provenanceFromIngress(row.say_ingress, !!prev.isSimulated) : null;
+        } else if (next.say !== prev.say) {
+          next.sayProvenance = null; // new text without ingress info: don't keep the old label
+        }
+      }
       const agents = d.agents.slice(); agents[i] = next;
       return { ...d, agents };
     }
@@ -202,7 +242,8 @@ export function applySnapshot(m: SyncModel, s: WorldState, startedAt: number): S
     feed: mergeFeed(m.feed, activityToFeed(s.activity ?? [], agents)),
   };
   const pending = m.pending.filter((e) => e.receivedAt >= startedAt);
-  for (const e of pending) d = applyChange(d, e);
+  const now = Date.now();
+  for (const e of pending) d = applyChange(d, e, now);
   return { ...m, ...d, snapshot: s, snapshotAt: startedAt, pending };
 }
 
